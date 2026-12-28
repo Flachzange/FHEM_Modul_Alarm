@@ -588,6 +588,7 @@ sub Alarm_Exec($$$$$){
    my $msg   = '';
    my $cmd;
    my $mga;
+   my $dly;
    my @sta;
    
    #Log3 $hash,1,"[Alarm $level] Exec called with dev $dev evt $evt act $act]";
@@ -667,25 +668,19 @@ sub Alarm_Exec($$$$$){
               for( my $i=1;$i<= int(@evtpart);$i++){
                  $mga =~ s/\$EVTPART$i/$evtpart[$i-1]/g;
               }
-              #-- publish the level, message and display state together
-              readingsBeginUpdate($hash);
-              readingsBulkUpdate($hash, "level".$level, $dev);
-              readingsBulkUpdate($hash, "short", $mga);
-              readingsBulkUpdate($hash, "state", Alarm_getstate($hash)." ".$mga);
-              readingsEndUpdate($hash, 1);
+              #-- readings
+              readingsSingleUpdate( $hash, "level".$level,$dev,1 );
+              readingsSingleUpdate( $hash, "short", $mga, 1);
+              $msg = Alarm_getstate($hash)." ".$mga;
+              readingsSingleUpdate( $hash, "state", $msg, 1 );
               $msg = "[Alarm $level] raised from device $dev with event $evt";
               
               #-- set up timer for auto cancel
               if( $dur ne "0:00" ){
-                my ($err, $hr, $min, $sec) = GetTimeSpec($dur);
-                if( $err ){
-                  Log3 $hash,1,"[Alarm $level] Cannot schedule automatic cancel: $err";
-                }else{
-                  my $sleepid = "alarm".$level.".autocancel";
-                  my $delaysec = $hr * 3600 + $min * 60 + $sec;
-                  my $cmd = "sleep ".$delaysec." ".$sleepid." quiet;{Alarm_Exec('$name',$level,'".$alarm_tt->{"autocan"}."','dummy','off')}";
-                  fhem($cmd);
-                }
+                my $cmd  = "alarm".$level.".autocancel at +$dur {Alarm_Exec('$name',$level,'".$alarm_tt->{"autocan"}."','dummy','off')}";
+                CommandDefine(undef,$cmd);
+                CommandAttr (undef,'alarm'.$level.'.autocancel room '.$alarmpublicroom); 
+                CommandAttr (undef,'alarm'.$level.'.autocancel group alarmHelper'); 
               }
               
               #-- calling actors AFTER state update
@@ -710,16 +705,15 @@ sub Alarm_Exec($$$$$){
          $msg = "[Alarm $level] not raised, not armed or already active";
          Log3 $hash,5,$msg;
       } 
-   }elsif( ($act eq "off")||($act eq "cancel")||($act eq "disarm") ){
+   }elsif( ($act eq "off")||($act eq "cancel") ){
       #-- only if this level is active
       if( ($xac ne "armed")&&($xac ne "disarmed") ){
-         #-- cancel all pending sleep based alarm actions
-         CommandCancel(undef,'alarm'.$level.'.autocancel quiet');
-         CommandCancel(undef,'alarm'.$level.'actions quiet');
-         #-- cancel legacy at-based actions for this level as well
-         foreach my $d (keys %defs) {
-            next if ($d !~ /^alarm${level}(?:dly[0-9]+|\.autocancel)\z/);
-            next if ($defs{$d}{TYPE} ne "at");
+         #-- TODO: ohne intAt auskommen
+         #-- deleting all running ats
+         CommandDelete(undef,'alarm'.$level.'.autocancel');
+         $dly = sprintf("alarm%1ddly",$level);
+         foreach my $d ( devspec2array("NAME=alarm.dly.*")) {
+            Log3 $hash,1,"[Alarm] Killing delayed action $d";
             CommandDelete(undef,$d);
          }
          #-- replace some parts
@@ -737,38 +731,18 @@ sub Alarm_Exec($$$$$){
          fhem($cmd)
            if( $cmd );
          #-- readings - arm status does not change
-         if( $act eq "disarm" ){
-            # During a real disarm Alarm_Arm() will immediately write the
-            # final level/state readings. Avoid transient canceled->armed events.
-            readingsSingleUpdate( $hash, "short", "", 0);
-         }else{
-            # Keep canceled visible to listeners before returning to armed.
-            readingsSingleUpdate($hash, "level".$level, "canceled", 1);
-            readingsBeginUpdate($hash);
-            readingsBulkUpdate($hash, "level".$level, "armed");
-            readingsBulkUpdate($hash, "short", "", 0);
-            $mga = Alarm_getstate($hash)." ".$alarm_tt->{"canceled"}." ".$dev;
-            readingsBulkUpdate($hash, "state", $mga);
-            readingsEndUpdate($hash, 1);
-         }
-         $msg = $act eq "disarm"
-              ? "[Alarm $level] actions stopped for disarm from device $dev"
-              : "[Alarm $level] canceled from device $dev";
+         readingsSingleUpdate( $hash, "level".$level,"canceled",1);
+         readingsSingleUpdate( $hash, "level".$level,"armed",1);
+         readingsSingleUpdate( $hash, "short", "", 0);
+         $mga = Alarm_getstate($hash)." ".$alarm_tt->{"canceled"}." ".$dev;
+         readingsSingleUpdate( $hash, "state", $mga, 1 );
+         $msg = "[Alarm $level] canceled from device $dev";
          Log3 $hash,3,$msg;
      }
    }else{
      Log3 $hash,3,"[Alarm $level] Exec called with act=$act";
    }
    #return $msg;
-}
-
-# Publish the new level and its derived display state in one update.
-sub Alarm_UpdateLevel($$$){
-   my ($hash,$level,$value) = @_;
-   readingsBeginUpdate($hash);
-   readingsBulkUpdate($hash, "level".$level, $value);
-   readingsBulkUpdate($hash, "state", Alarm_getstate($hash)." ".$hash->{READINGS}{"short"}{VAL});
-   readingsEndUpdate($hash, 1);
 }
 
 #########################################################################################
@@ -794,10 +768,6 @@ sub Alarm_Arm($$$$$){
    my $cmd;
          
    #-- arming the alarm
-   if( ($act eq "arm") && ($evt eq "delay") && ($xac ne "armwait") ){
-      Log3 $hash,3,"[Alarm $level] delayed arming ignored, level no longer waiting";
-      return "[Alarm $level] delayed arming ignored, level no longer waiting";
-   }
    if( ($act eq "arm") && ( $xac ne "armed")  ){
       my $xdl     = AttrVal($name, "armdelay", 0);
       my $cmdwait = AttrVal($name, "armwait", 0);
@@ -807,7 +777,8 @@ sub Alarm_Arm($$$$$){
          my $cmdact  = AttrVal($name, "armact", 0);
          #-- update state display
          $hash->{DATA}{"armstate"}{"level".$level} = "armed";
-         Alarm_UpdateLevel($hash, $level, "armed");
+         readingsSingleUpdate( $hash, "level".$level,"armed",1 );
+         readingsSingleUpdate( $hash, "state", Alarm_getstate($hash)." ".$hash->{READINGS}{"short"}{VAL}, 1 );
          #-- save new state
          Alarm_save($hash);      
          #--transform commands from fhem to perl level
@@ -826,17 +797,16 @@ sub Alarm_Arm($$$$$){
       } elsif( $xdl =~ /([0-9])?:([0-5][0-9])?/  ){
          #-- update state display
          $hash->{DATA}{"armstate"}{"level".$level} = "armed";
-         Alarm_UpdateLevel($hash, $level, "armwait");
+         readingsSingleUpdate( $hash, "level".$level,"armwait",1 );
+         readingsSingleUpdate( $hash, "state", Alarm_getstate($hash)." ".$hash->{READINGS}{"short"}{VAL}, 1 );
          #-- save new state
          Alarm_save($hash);
          #-- compose commands TODO
-         my $sleepid = sprintf("alarm%1d.arm.dly",$level);
-         my $delaysec = ((defined($1) ? $1 : 0) * 60) + (defined($2) ? $2 : 0);
-         $cmd = sprintf('sleep %d %s quiet;{Alarm_Arm("%s",%1d,"%s","delay","arm")}',
-            $delaysec,$sleepid,$name,$level,$dev);
+         $cmd = sprintf("defmod alarm%1d.arm.dly at +00:%02d:%02d {Alarm_Arm(\"%s\",%1d,\"%s\",\"delay\",\"arm\")}",
+            $level,$1,$2,$name,$level,$dev);
          $msg = "[Alarm $level] will be armed from alarmSensor $dev with event $evt, delay $xdl"; 
-         #-- schedule delayed arm
-         fhem($cmd);
+         #-- define new delayed arm
+         fhem($cmd); 
          #-- execute armwait action
          fhem($cmdwait);
          Log3 $hash,1,$msg; 
@@ -846,35 +816,26 @@ sub Alarm_Arm($$$$$){
       }
    #-- disarming implies canceling as well
    }elsif( ($act eq "disarm") &&  ($xec ne "disarmed")) {
-      #-- cancel stale delayed arm
-      CommandCancel(undef,'alarm'.$level.'.arm.dly quiet');
-      if( $xac eq "armwait" ){
-        # delayed arming was canceled before it became active
+      #-- delete stale delayed arm
+      if( defined $defs{'alarm'.$level.'.arm.dly'}){
+        fhem('delete alarm'.$level.'.arm.dly' )
       #-- really kill active alarm
       }else{
-        Alarm_Exec($name,$level,"program","disarm","disarm");
+        Alarm_Exec($name,$level,"program","disarm","cancel");
       }
       $hash->{DATA}{"armstate"}{"level".$level} = "disarmed";
       #-- update state display
-      Alarm_UpdateLevel($hash, $level, "disarmed");
+      readingsSingleUpdate( $hash, "level".$level,"disarmed",1 );
+      readingsSingleUpdate( $hash, "state", Alarm_getstate($hash)." ".$hash->{READINGS}{"short"}{VAL}, 1 );
       #-- save new state
       Alarm_save($hash);
       #--
       $msg = "[Alarm $level] disarmed from alarmSensor $dev with event $evt";
       $cmd = AttrVal($name, "disarmact", 0);
-      if( $cmd ){
-         my $sleepid = "alarm".$level.".disarm.T";
-         fhem("sleep 3 ".$sleepid." quiet;{Alarm_RunDisarmAction(\"".$name."\")}");
-      }
+      fhem("define alarm".$level.".disarm.T at +00:00:03 ".$cmd)
+        if( $cmd ); 
    }
    return $msg;
-}
-
-sub Alarm_RunDisarmAction($){
-   my ($name) = @_;
-   my $cmd = AttrVal($name, "disarmact", 0);
-   fhem($cmd)
-     if( $cmd );
 }
 
 #########################################################################################
@@ -1015,7 +976,7 @@ sub Alarm_CreateNotifiers($){
            #-- now set up the list of actors
            $cmd      = '';
            my $cmd2  = '';
-           my %delayed;
+           my $nonum = 0;
            foreach my $d (sort keys %defs ) {
               next if(IsIgnored($d));
               if( AttrVal($d, "alarmDevice","") eq "Actor" ) {
@@ -1030,24 +991,15 @@ sub Alarm_CreateNotifiers($){
                        $cmd  .= $aval[1].';';
                     #-- activate with delay
                     } else {
+                       $nonum++;
                        my @tarr = split(':',$aval[3]);
-                       my $delay;
-                       if( int(@tarr) == 2
-                           && $tarr[0] =~ /^\d+$/
-                           && $tarr[1] =~ /^\d+$/ ){
-                         $delay = $tarr[0] * 60 + $tarr[1];
-                       }elsif( int(@tarr) == 3
-                              && $tarr[0] =~ /^\d+$/
-                              && $tarr[1] =~ /^\d+$/
-                              && $tarr[2] =~ /^\d+$/ ){
-                         $delay = $tarr[0] * 3600 + $tarr[1] * 60 + $tarr[2];
+                       if( int(@tarr) == 2){
+                         $cmd  .= sprintf('defmod alarm%1ddly%1d at +00:%02d:%02d %s;',$level,$nonum,$tarr[0],$tarr[1],$aval[1]);
+                       }elsif( int(@tarr) == 3){
+                         $cmd  .= sprintf('defmod alarm%1ddly%1d at +%02d:%02d:%02d %s;',$level,$nonum,$tarr[0],$tarr[1],$tarr[2],$aval[1]); 
                        }else{
-                         Log3 $name,1,"[Alarm $level] Invalid delay specification for actor $d, executing immediately";
-                       }
-                       if( defined($delay) && $delay > 0 ){
-                         push @{ $delayed{$delay} }, $aval[1];
-                       }else{
-                         $cmd .= $aval[1].';';
+                         Log3 $name,1,"[Alarm $level] Invalid delay specification for actor $d, skipped";
+                         $cmd  .= $aval[1].';';  
                        }
                     }
                     $cmd2 .= $aval[2].';'
@@ -1056,23 +1008,6 @@ sub Alarm_CreateNotifiers($){
                  }
               }   
            }
-
-           #-- delayed actors: one named sleep chain per alarm level
-           if( %delayed ){
-              my $sleepid = 'alarm'.$level.'actions';
-              my $last    = 0;
-              my $scmd    = 'cancel '.$sleepid.' quiet;'.$cmd;
-              foreach my $delay ( sort { $a <=> $b } keys %delayed ){
-                 my $delta = $delay - $last;
-                 $scmd .= 'sleep '.$delta.' '.$sleepid.' quiet;'
-                   if( $delta > 0 );
-                 $scmd .= join(';', @{ $delayed{$delay} }).';';
-                 $last = $delay;
-              }
-              $cmd  = $scmd;
-              $cmd2 = 'cancel '.$sleepid.' quiet;'.$cmd2;
-           }
-
            if( $cmd ne '' ){
               CommandAttr(undef,$name.' level'.$level.'onact '.$cmd);
               CommandAttr(undef,$name.' level'.$level.'offact '.$cmd2);
