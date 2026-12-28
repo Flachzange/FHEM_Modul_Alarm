@@ -50,7 +50,7 @@ def git_source(ref):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkout", required=True, type=Path, help="FHEM trunk working copy")
-    parser.add_argument("--base-ref", required=True, help="Git revision last published to SVN (or original import)")
+    parser.add_argument("--base-ref", required=True, help="Git revision matching published SVN source (normally origin/main)")
     parser.add_argument("--ref", default="HEAD", help="Approved Git revision to publish")
     parser.add_argument("--commit", action="store_true", help="Commit previously staged module after explicit approval")
     parser.add_argument("--message", help="English SVN commit message")
@@ -66,7 +66,8 @@ def main():
     rel_url = run("svn", "info", "--show-item", "relative-url", str(target)).decode().strip()
     if rel_url != REL_URL:
         raise ValueError(f"Unexpected SVN repository path: {rel_url}")
-    run("git", "merge-base", "--is-ancestor", args.base_ref, args.ref, cwd=ROOT)
+    # Published main and development testing may have diverged. The SVN HEAD
+    # content comparison below is the authoritative publication guard.
     base, source = git_source(args.base_ref), git_source(args.ref)
     if not source.startswith(b"\xef\xbb\xbf") or not ID.search(normalized(source)):
         raise ValueError("Git source must preserve UTF-8 BOM and SVN Id keyword")
