@@ -12,24 +12,27 @@ Development and maintenance repository for the official FHEM module `95_Alarm.pm
 
 ## Test version through FHEM update
 
-For testers only. This is **not an official distribution**: `testing` contains unreleased changes that may affect alarm behavior. The update source offers only `FHEM/95_Alarm.pm`; `www/pgm2/alarm.js` keeps coming from the official source.
+For testers only. This is **not an official distribution**: `testing` contains unreleased changes that may affect alarm behavior. The update source offers `FHEM/95_Alarm.pm` and `www/pgm2/alarm.js`, which must match.
 
 Enter all commands one at a time in the FHEM command line. `update` runs in the background by default, so wait for it to finish before the next command.
 
-**Before you start**, back up your configuration (`fhem.cfg`, or your configDB). Returning replaces only the module, not the configuration.
+**Before you start**, back up your configuration (`fhem.cfg`, or your configDB). Returning replaces only these two files, not the configuration.
 
 Set up:
 
 ```text
 attr -a global exclude_from_update fhem.de.*:FHEM/95_Alarm.pm
+attr -a global exclude_from_update fhem.de.*:www/pgm2/alarm.js
 update add https://raw.githubusercontent.com/Flachzange/FHEM_Modul_Alarm/testing/controls_alarm.txt
 update force alarm
 shutdown restart
 ```
 
-The exclusion is required. Without it, every `update` first installs the official module and then the test version again. `attr -a` keeps existing exclusions. Afterwards a normal `update` also fetches new test versions. Whenever there is a new one, `update` and `update check` list all changes compared to the official version, taken from [CHANGED](CHANGED).
+Reload an alarm page that was open during the update. If you set up the test version before `alarm.js` was included, enter the second exclusion and `update force alarm`.
 
-Show timestamp (UTC) and size of the test version fetched last. `main` and `testing` both report version `5.0`, so the version number does not tell them apart:
+The exclusions are required. Without them, every `update` first installs the official files and then the test version again. `attr -a` keeps existing exclusions. Afterwards a normal `update` also fetches new test versions. Whenever there is a new one, `update` and `update check` list all changes compared to the official version, taken from [CHANGED](CHANGED).
+
+Show timestamp (UTC) and size of the module fetched last from the test source. `main` and `testing` both report version `5.0`, so the version number does not tell them apart:
 
 ```text
 { (FileRead({FileName=>"./FHEM/controls_alarm.txt", ForceType=>"file"}))[1] }
@@ -40,7 +43,9 @@ Return to the official version:
 ```text
 update delete https://raw.githubusercontent.com/Flachzange/FHEM_Modul_Alarm/testing/controls_alarm.txt
 attr -r global exclude_from_update fhem.de.*:FHEM/95_Alarm.pm
+attr -r global exclude_from_update fhem.de.*:www/pgm2/alarm.js
 update 95_Alarm.pm fhem
+update www/pgm2/alarm.js fhem
 shutdown restart
 ```
 
@@ -66,23 +71,24 @@ Read [AGENTS.md](AGENTS.md) and [AGENTS-Alarm.md](AGENTS-Alarm.md). The shared r
 
 The existing module expects the FHEM runtime and Perl JSON package. Module and `www/pgm2/alarm.js` depend on each other: change and publish them together.
 
-Tests (Python 3 and, on `testing`, Perl with JSON, e.g. Debian `libjson-perl`):
+Tests (Python 3 with Subversion and, on `testing`, Node.js and Perl with JSON, e.g. Debian `libjson-perl`):
 
 ```sh
 python3 -m unittest discover -s tests -v
 # On testing (when the module contains the optimization):
 prove -v tests/
+node --test tests/alarm-js.test.js
 ```
 
-The Python checks cover source comparison, SVN keyword and line-ending handling on both branches. The optimization-specific Perl tests are on `testing`; they must not be used to assert the old upstream implementation passes the optimization regressions. The Perl checks exercise the actual `Alarm_Exec`, `Alarm_Arm`, `Alarm_CreateNotifiers` and `Alarm_getsettings` with stubs for FHEM. `tests/alarm-config.t` runs them on a complete synthetic configuration (`tests/fixtures/alarm-config.cfg`) before and after saving the displayed values. They do not execute real notifications, actors, timers, persistence or the web interface. Locally these Perl checks passed with a temporary JSON::PP shim (no JSON operations exercised). Real FHEM integration, reentrancy, lifecycle and actual SVN/SSH publication checks remain required before release. See [issue #1](https://github.com/Flachzange/FHEM_Modul_Alarm/issues/1) for the separate time-format modernization.
+The Python checks cover source comparison, SVN keyword and line-ending handling on both branches. The optimization-specific Perl tests are on `testing`; they must not be used to assert the old upstream implementation passes the optimization regressions. The Perl checks exercise the actual `Alarm_Exec`, `Alarm_Arm`, `Alarm_CreateNotifiers` and `Alarm_getsettings` with stubs for FHEM. `tests/alarm-config.t` runs them on a complete synthetic configuration (`tests/fixtures/alarm-config.cfg`) before and after saving the displayed values. `tests/alarm-html.t` checks the values shown on the alarm page, `tests/alarm-js.test.js` the commands sent by `alarm.js`. They do not execute real notifications, actors, timers, persistence or the web interface. Locally these Perl checks passed with a temporary JSON::PP shim (no JSON operations exercised). Real FHEM integration, reentrancy, lifecycle and actual SVN/SSH publication checks remain required before release. See [issue #1](https://github.com/Flachzange/FHEM_Modul_Alarm/issues/1) for the separate time-format modernization.
 
-Every change to the module must also update the source for testers:
+Every change to the module or `alarm.js` must also update the source for testers:
 
 ```sh
 python3 scripts/update-controls.py
 ```
 
-Commit the resulting `controls_alarm.txt` with the module, and describe user-visible changes in [CHANGED](CHANGED). CI only checks it: the size must match, and in pull requests the timestamp must be newer if the module changed.
+Commit the resulting `controls_alarm.txt` with the change, and describe user-visible changes in [CHANGED](CHANGED). CI only checks it: the sizes must match, and in pull requests the timestamp must be newer if a file changed.
 
 ## Local SVN publication
 

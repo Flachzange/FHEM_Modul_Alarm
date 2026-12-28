@@ -14,6 +14,7 @@ sub IsIgnored {0}
 sub TimeNow {'now'}
 sub toJSON {'{}'}
 sub FileWrite {undef}
+sub FW_htmlEscape($) {return $_[0]}
 sub fhem {push @cmds,$_[0]; return undef}
 sub CommandCancel {}
 sub CommandDelete {}

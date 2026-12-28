@@ -18,24 +18,6 @@ if( csrfToken == null ){
 }
 
 //------------------------------------------------------------------------------------------------------
-// encode Parameters for URL
-//------------------------------------------------------------------------------------------------------
-
-function encodeParm(oldval) {
-    var newval;
-    newval = oldval.replace(/"/g, '%27');
-    newval = newval.replace(/#/g, '%23');
-    newval = newval.replace(/\+/g, '%2B');
-    newval = newval.replace(/&/g, '%26');
-    newval = newval.replace(/'/g, '%27');
-    newval = newval.replace(/=/g, '%3D');
-    newval = newval.replace(/\?/g, '%3F');
-    newval = newval.replace(/\|/g, '%7C');
-    newval = newval.replace(/\s/g, '%20');
-    return newval;
-}
-
-//------------------------------------------------------------------------------------------------------
 // Animated Icon
 //------------------------------------------------------------------------------------------------------
 
@@ -179,7 +161,7 @@ function alarm_setAttribute(name, attr, val) {
         location = location.substr(0, location.length -1);
     }
     var url = document.location.protocol + "//" + document.location.host + location;
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20' + encodeParm(attr) + '%20' + encodeParm(val));
+    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20' + encodeURIComponent(attr) + '%20' + encodeURIComponent(val));
 }
 
 function alarm_cancel(name, level) {
@@ -247,22 +229,49 @@ function alarm_set(name) {
     }
     var url = document.location.protocol + "//" + document.location.host + location;
     
+    // create the notifiers only after FHEM has answered all other requests
+    var open = 0;
+    var timer;
+    var warned = false;
+    function save(cmd) {
+        open++;
+        FW_cmd(cmd, function (ret) {
+            clearTimeout(timer);
+            if (ret.trim()) {
+                FW_errmsg(ret, 5000);
+            }
+            if (--open > 0) {
+                timer = setTimeout(notSaved, 10000);
+                return;
+            }
+            if (warned) {
+                FW_errmsg("");
+            }
+            FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + ' ={main::Alarm_CreateNotifiers("' + name + '")}');
+        });
+    }
+    function notSaved() {
+        warned = true;
+        FW_errmsg("Alarm: settings not completely saved, FHEM does not answer. The alarm still uses the previous actions. Please save again.");
+    }
+    timer = setTimeout(notSaved, 10000);
+
     // saving arm data
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20armdelay%20' + document.getElementById('armdelay').value);
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20armwait%20' + encodeParm(document.getElementById('armwait').value));
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20 ' + name + '%20armact%20' + encodeParm(document.getElementById('armaction').value));
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20disarmact%20' + encodeParm(document.getElementById('disarmaction').value));
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20cancelact%20' + encodeParm(document.getElementById('cancelaction').value));
+    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20armdelay%20' + encodeURIComponent(document.getElementById('armdelay').value));
+    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20armwait%20' + encodeURIComponent(document.getElementById('armwait').value));
+    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20 ' + name + '%20armact%20' + encodeURIComponent(document.getElementById('armaction').value));
+    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20disarmact%20' + encodeURIComponent(document.getElementById('disarmaction').value));
+    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20cancelact%20' + encodeURIComponent(document.getElementById('cancelaction').value));
     
     // saving start and end times
     for (var i = 0;
     i < alarmno;
     i++) {
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'cond%20' + document.getElementById('l' + i + 'c').value);
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'start%20' + document.getElementById('l' + i + 's').value);
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'end%20' + document.getElementById('l' + i + 'e').value);
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'autocan%20' + document.getElementById('l' + i + 'o').value);
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'msg%20' + document.getElementById('l' + i + 'm').value);
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'cond%20' + encodeURIComponent(document.getElementById('l' + i + 'c').value));
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'start%20' + encodeURIComponent(document.getElementById('l' + i + 's').value));
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'end%20' + encodeURIComponent(document.getElementById('l' + i + 'e').value));
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'autocan%20' + encodeURIComponent(document.getElementById('l' + i + 'o').value));
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'msg%20' + encodeURIComponent(document.getElementById('l' + i + 'm').value));
         if (document.getElementById('l' + i + 'x').checked == true) {
             val = "armed";
         } else {
@@ -285,10 +294,10 @@ function alarm_set(name) {
                 val += "alarm" + i + ",";
             }
         }
-        val += "|" + encodeParm(sarr[k].children[2].children[0].value);
-        val += "|" + encodeParm(sarr[k].children[3].children[0].value);
+        val += "|" + encodeURIComponent(sarr[k].children[2].children[0].value);
+        val += "|" + encodeURIComponent(sarr[k].children[3].children[0].value);
         val += "|" + sarr[k].children[4].children[0].options[sarr[k].children[4].children[0].selectedIndex].value;
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + nam + '=attr%20' + nam + '%20alarmSettings%20' + val);
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + nam + '=attr%20' + nam + '%20alarmSettings%20' + val);
     }
     // acquiring data for each actor
     var aarr = document.getElementsByName('actor');
@@ -305,12 +314,9 @@ function alarm_set(name) {
                 val += "alarm" + i + ",";
             }
         }
-        val += "|" + encodeParm(aarr[k].children[2].children[0].value);
-        val += "|" + encodeParm(aarr[k].children[3].children[0].value);
-        val += "|" + encodeParm(aarr[k].children[4].children[0].value);
-        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + nam + '=attr%20' + nam + '%20alarmSettings%20' + val);
+        val += "|" + encodeURIComponent(aarr[k].children[2].children[0].value);
+        val += "|" + encodeURIComponent(aarr[k].children[3].children[0].value);
+        val += "|" + encodeURIComponent(aarr[k].children[4].children[0].value);
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + nam + '=attr%20' + nam + '%20alarmSettings%20' + val);
     }
-    
-    // creating notifiers
-    FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + ' ={main::Alarm_CreateNotifiers("' + name + '")}');
 }
