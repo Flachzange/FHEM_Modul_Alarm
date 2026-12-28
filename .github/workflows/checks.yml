@@ -14,6 +14,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libjson-perl
       - name: Publication helper tests
         run: python3 -m unittest discover -s tests -v
-      - name: Alarm timer regression tests
+      - name: Alarm module regression tests
         if: hashFiles('tests/alarm-timers.t') != ''
-        run: prove -v tests/alarm-timers.t
+        run: prove -v tests/
