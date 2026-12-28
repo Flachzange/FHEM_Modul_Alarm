@@ -129,4 +129,31 @@ for my $settings ('alarm0,|set Act a\|b|set Act off|30','alarm0,|set Act on|set 
     is($attr{Act}{alarmSettings},$settings,"reading '$settings' keeps it");
     is(scalar @attrcmds,0,'no attribute is written');
 }
+
+# the page shows hh:mm:ss with the meaning of the field and writes nothing
+sub page {
+    my ($armdelay,$autocan,$delay)=@_;
+    setup('disarmed');
+    $defs{AlarmTest}{NR}=1;
+    $attr{AlarmTest}{armdelay}=$armdelay if defined $armdelay;
+    $attr{AlarmTest}{level0autocan}=$autocan if defined $autocan;
+    $defs{Act}={NAME=>'Act',TYPE=>'dummy'};
+    $attr{Act}={alarmDevice=>'Actor',alarmSettings=>"alarm0,|set Act on|set Act off|$delay"};
+    my $html=Alarm_Html('AlarmTest');
+    is(scalar(@attrcmds)+scalar(@cmds),0,'opening the page writes no attribute');
+    return map {$html=~/$_[^>]* value="([^"]*)"/ ? $1 : 'missing'} 'id="armdelay"','id="l0o"','name="delay"';
+}
+$FW_ME='/fhem';
+for my $case ([['1:30','1:30','1:30'],['00:01:30','01:30:00','00:01:30']],
+              [['12:30','0:05','600'],['00:12:30','00:05:00','00:10:00']],
+              [['00:01:30','00:00:30','01:00:00'],['00:01:30','00:00:30','01:00:00']],
+              [[undef,undef,'0:00'],['0:00','0:00','0:00']],
+              [['00:00:00','00:00','0'],['0:00','0:00','0:00']],
+              [['90','{timer()}','x'],['90','{timer()}','x']],
+              [['99:59','23:59','90:00'],['01:39:59','23:59:00','01:30:00']]) {
+    my ($in,$out)=@$case;
+    my @shown=page(@$in);
+    is_deeply(\@shown,$out,'page shows '.join(' ',@$out));
+    is_deeply([page(@shown)],$out,'saving and opening again keeps '.join(' ',@$out));
+}
 done_testing();
