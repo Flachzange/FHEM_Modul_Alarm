@@ -14,6 +14,8 @@ jobs:
       - name: Install Perl JSON dependency
         if: hashFiles('tests/alarm-timers.t') != ''
         run: sudo apt-get update && sudo apt-get install -y libjson-perl
+      - name: Install Subversion for the publication tests
+        run: sudo apt-get update && sudo apt-get install -y subversion
       - name: Publication helper tests
         run: python3 -m unittest discover -s tests -v
       - name: Update source for testers matches the module
