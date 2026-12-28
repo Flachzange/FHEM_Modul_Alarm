@@ -3,19 +3,17 @@ use warnings;
 use Test::More;
 use FindBin;
 use vars qw(%defs %attr %data %modules %intAt $FW_ME %FW_webArgs $FW_RETTYPE $FW_RET);
-my (@cmds, @deleted, @cancelled);
-sub Log3($$$) {}
+my (@cmds, @deleted, @cancelled, @defined, @attrcmds, @log);
+sub Log3($$$) {push @log,$_[2]}
 sub Log($$) {}
 sub AttrVal($$$) {my ($n,$a,$default)=@_; return $attr{$n}{$a}//$default}
-# Model the static HH:MM and HH:MM:SS branches of FHEM GetTimeSpec.
-# No dynamic expression evaluation or real FHEM event/timer dispatch.
-sub GetTimeSpec($) {
-    my ($s) = @_;
-    return (undef,$1,$2,$3) if $s =~ /^([0-9]+):([0-5][0-9]):([0-5][0-9])$/;
-    return (undef,$1,$2,0) if $s =~ /^([0-9]+):([0-5][0-9])$/;
-    return ("Wrong timespec",undef,undef,undef);
-}
 sub fhem {push @cmds,$_[0]; return undef}
+sub CommandDefine {push @defined,$_[1]; return undef}
+sub CommandAttr {my ($n,$a,$v)=split(' ',$_[1],3); push @attrcmds,"$n $a"; $attr{$n}{$a}=$v; return undef}
+sub IsIgnored {0}
+sub TimeNow {'now'}
+sub toJSON {'{}'}
+sub FileWrite {undef}
 sub CommandCancel {push @cancelled,$_[1]}
 sub CommandDelete {push @deleted,$_[1]; delete $defs{$_[1]}}
 sub readingsBeginUpdate {}
@@ -28,7 +26,7 @@ die $@ || $! unless defined $loaded;
 Alarm_Initialize({});
 $attr{AlarmTest}{statedisplay}='simple';
 $attr{Sensor}{alarmSettings}='alarm0|event|test message|0';
-for my $case (['0:05',300],['1:30',5400],['0:00:10',10],['1:02:03',3723],['0:00',undef],['0:00:99',undef]) {
+for my $case (['0:05',300],['1:30',5400],['0:00:10',10],['1:02:03',3723],['0:00',undef],['00:00',undef],['0:00:00',undef],['{"0:00:".(5+5)}',10],['24:00',86400],['0:00:99',undef],['90',undef],['1',undef],['x',undef],['{die}',undef]) {
     my ($dur,$seconds)=@$case;
     my $h=$defs{AlarmTest}={NAME=>'AlarmTest',DATA=>{armstate=>{level0=>'armed'}},READINGS=>{short=>{VAL=>''},map {("level$_"=>{VAL=>$_==0?'armed':'disarmed'})} 0..7}};
     $attr{AlarmTest}{level0autocan}=$dur;
@@ -49,5 +47,113 @@ for my $action (qw(cancel disarm off)) {
     Alarm_Exec('AlarmTest',0,'Sensor','event',$action);
     is_deeply([sort @deleted],[sort qw(alarm0dly1 alarm0dly22 alarm0.autocancel)],"$action deletes only matching legacy at devices");
     is_deeply([sort @cancelled],[sort 'alarm0.autocancel quiet','alarm0actions quiet'],"$action still cancels both sleep IDs");
+}
+
+sub setup {
+    my ($state)=@_;
+    (%defs,%attr)=();
+    $defs{AlarmTest}={NAME=>'AlarmTest',DATA=>{armstate=>{map {("level$_"=>$state)} 0..7}},
+      READINGS=>{lockstate=>{VAL=>'unlocked'},short=>{VAL=>''},map {("level$_"=>{VAL=>$state})} 0..7}};
+    $attr{AlarmTest}={statedisplay=>'simple',map {("level${_}start"=>'0:00',"level${_}end"=>'23:59')} 0..7};
+    (@cmds,@defined,@attrcmds,@log)=();
+}
+
+# armdelay: number = expected delay, 0 = armed immediately, undef = not armed
+for my $case ([undef,0],['0',0],['0:00',0],['00:00',0],['00:00:00',0],
+              ['1:30',90],['0:30',30],['12:30',750],['00:01:30',90],['00:00:30',30],['01:00:00',3600],
+              ['90',undef],['0:90',undef],['0:5',undef],['1:30x',undef],["1:30\n",undef],['x',undef]) {
+    my ($val,$seconds)=@$case;
+    my $label='armdelay '.($val // 'unset'); $label=~s/\n/\\n/;
+    setup('disarmed');
+    $attr{AlarmTest}{armdelay}=$val if defined $val;
+    Alarm_Arm('AlarmTest',2,'Sensor','event','arm');
+    my @timer=grep {/^sleep /} @cmds;
+    my $h=$defs{AlarmTest};
+    if (!defined $seconds) {
+        is($h->{READINGS}{level2}{VAL},'disarmed',"$label does not arm");
+        is($h->{DATA}{armstate}{level2},'disarmed',"$label keeps arm state");
+        is(scalar @timer,0,"$label schedules nothing");
+        ok((grep {/cannot be armed/} @log),"$label is logged");
+    } elsif ($seconds==0) {
+        is($h->{READINGS}{level2}{VAL},'armed',"$label arms immediately");
+        is(scalar @timer,0,"$label schedules nothing");
+    } else {
+        is($h->{READINGS}{level2}{VAL},'armwait',"$label waits");
+        like($timer[0],qr/^sleep $seconds alarm2\.arm\.dly quiet;/,"$label -> $seconds seconds");
+        $attr{AlarmTest}{armdelay}='x';
+        Alarm_Arm('AlarmTest',2,'Sensor','delay','arm');
+        is($h->{READINGS}{level2}{VAL},'armed',"$label: pending arming completes after attribute change");
+    }
+    is($h->{READINGS}{level1}{VAL},'disarmed',"$label leaves other levels alone");
+}
+
+# actor delay: number = expected delay, 0 = immediately, undef = actor ignored
+sub actors {
+    my (%delay)=@_;
+    setup('armed');
+    $defs{$_}={NAME=>$_,TYPE=>'dummy'} for ('S','C',keys %delay);
+    $attr{S}={alarmDevice=>'Sensor',alarmSettings=>'alarm0,|S:on|m|on'};
+    $attr{C}={alarmDevice=>'Sensor',alarmSettings=>'alarm0,|C:off|m|off'};
+    $attr{$_}={alarmDevice=>'Actor',alarmSettings=>"alarm0,|set $_ on|set $_ off|$delay{$_}"} for keys %delay;
+    my %before=map {($_=>$attr{$_}{alarmSettings})} keys %delay;
+    Alarm_CreateNotifiers('AlarmTest');
+    is($attr{$_}{alarmSettings},$before{$_},"delay '$delay{$_}' is not rewritten") for sort keys %delay;
+    ok(!(grep {!/^AlarmTest level|^alarm0\./} @attrcmds),'only generated attributes are written');
+    return ($attr{AlarmTest}{level0onact},$attr{AlarmTest}{level0offact});
+}
+for my $case (['0:00',0],['00:00',0],['00:00:00',0],['0',0],['',0],
+              ['0:30',30],['1:30',90],['10:00',600],['20:00',1200],['12:30',750],
+              ['00:00:30',30],['00:01:30',90],['00:10:00',600],['01:00:00',3600],['1:00:30',3630],
+              ['30',30],['600',600],['3600',3600],
+              ['0:90',undef],['1:30x',undef],['x',undef]) {
+    my ($val,$seconds)=@$case;
+    my ($on,$off)=actors(Act=>$val);
+    if (!defined $seconds) {
+        unlike($on.$off,qr/set Act/,"delay '$val' ignores the actor");
+        ok((grep {/Wrong delay time.*Act/} @log),"delay '$val' is logged");
+    } elsif ($seconds==0) {
+        is($on,'set Act on;',"delay '$val' acts immediately");
+    } else {
+        is($on,"cancel alarm0actions quiet;sleep $seconds alarm0actions quiet;set Act on;","delay '$val' -> $seconds seconds");
+        is($off,'cancel alarm0actions quiet;set Act off;',"delay '$val' is canceled");
+    }
+}
+is((actors(A=>'x',B=>'0:00',D=>'10:00'))[0],
+   'cancel alarm0actions quiet;set B on;sleep 600 alarm0actions quiet;set D on;','an invalid actor does not affect the others');
+
+# rendering the page reads actor settings repeatedly and must not modify them
+for my $settings ('alarm0,|set Act a\|b|set Act off|30','alarm0,|set Act on|set Act off|x','alarm0,|set Act on|0:30') {
+    setup('disarmed');
+    $attr{Act}={alarmDevice=>'Actor',alarmSettings=>$settings};
+    Alarm_getsettings($defs{AlarmTest},'Act','Actor') for 1..2;
+    is($attr{Act}{alarmSettings},$settings,"reading '$settings' keeps it");
+    is(scalar @attrcmds,0,'no attribute is written');
+}
+
+# the page shows hh:mm:ss with the meaning of the field and writes nothing
+sub page {
+    my ($armdelay,$autocan,$delay)=@_;
+    setup('disarmed');
+    $defs{AlarmTest}{NR}=1;
+    $attr{AlarmTest}{armdelay}=$armdelay if defined $armdelay;
+    $attr{AlarmTest}{level0autocan}=$autocan if defined $autocan;
+    $defs{Act}={NAME=>'Act',TYPE=>'dummy'};
+    $attr{Act}={alarmDevice=>'Actor',alarmSettings=>"alarm0,|set Act on|set Act off|$delay"};
+    my $html=Alarm_Html('AlarmTest');
+    is(scalar(@attrcmds)+scalar(@cmds),0,'opening the page writes no attribute');
+    return map {$html=~/$_[^>]* value="([^"]*)"/ ? $1 : 'missing'} 'id="armdelay"','id="l0o"','name="delay"';
+}
+$FW_ME='/fhem';
+for my $case ([['1:30','1:30','1:30'],['00:01:30','01:30:00','00:01:30']],
+              [['12:30','0:05','600'],['00:12:30','00:05:00','00:10:00']],
+              [['00:01:30','00:00:30','01:00:00'],['00:01:30','00:00:30','01:00:00']],
+              [[undef,undef,'0:00'],['0:00','0:00','0:00']],
+              [['00:00:00','00:00','0'],['0:00','0:00','0:00']],
+              [['90','{timer()}','x'],['90','{timer()}','x']],
+              [['99:59','23:59','90:00'],['01:39:59','23:59:00','01:30:00']]) {
+    my ($in,$out)=@$case;
+    my @shown=page(@$in);
+    is_deeply(\@shown,$out,'page shows '.join(' ',@$out));
+    is_deeply([page(@shown)],$out,'saving and opening again keeps '.join(' ',@$out));
 }
 done_testing();

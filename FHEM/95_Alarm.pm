@@ -417,6 +417,45 @@ sub Alarm_Get($@) {
 
 #########################################################################################
 #
+# Alarm_parseDuration - Convert a static time value to seconds, undef if invalid
+# 
+# Parameter val     = [n]:nn or [n]:nn:nn, three parts are always hh:mm:ss
+#                     empty or 0 = no delay
+#           twopart = meaning of two parts, "mm:ss" or "hh:mm"
+#
+#########################################################################################
+
+sub Alarm_parseDuration($$){
+  my ($val,$twopart) = @_;
+  return 0
+    if( defined($val) && ($val eq "" || $val eq "0") );
+  return undef
+    if( !defined($val) || $val !~ /^([0-9]*):([0-5][0-9])(?::([0-5][0-9]))?\z/ );
+  my ($first,$second,$third) = ($1 eq "" ? 0 : $1,$2,$3);
+  return $first*3600 + $second*60 + $third
+    if( defined($third) );
+  return $twopart eq "hh:mm" ? $first*3600 + $second*60 : $first*60 + $second;
+}
+
+# Delay of an actor in seconds, a plain number is already in seconds
+sub Alarm_parseActorDelay($){
+  my ($val) = @_;
+  return $val =~ /^[0-9]+\z/ ? $val + 0 : Alarm_parseDuration($val,"mm:ss");
+}
+
+# Value for the web interface: hh:mm:ss, or the original if there is no static time.
+# No delay is always 0:00, because older versions misread 00:00:00
+sub Alarm_showDuration($$){
+  my ($val,$seconds) = @_;
+  return $val
+    if( !defined($seconds) );
+  return "0:00"
+    if( $seconds == 0 );
+  return sprintf("%02d:%02d:%02d",int($seconds/3600),int($seconds/60)%60,$seconds%60);
+}
+
+#########################################################################################
+#
 # Alarm_getsettings - Helper function to assemble the alarm settings for a device
 # 
 # Parameter hash = hash of Alarm device
@@ -427,7 +466,6 @@ sub Alarm_Get($@) {
 sub Alarm_getsettings($$$){
 
   my ($hash,$dev,$type) = @_;
-  my $chg = 0;
   my $avl = AttrVal($dev, "alarmSettings","|||0:00");
   $avl = Alarm_escape($avl,"beforesplit");
   my @aval = split('\|',$avl,4);
@@ -444,26 +482,9 @@ sub Alarm_getsettings($$$){
       $aval[3] = $aval[2];
       $aval[2] = "";
     }
-    #-- check delay time
-    if( $aval[3] =~ /^\d+$/ ){
-      if( $aval[3] > 3559 ){
-        Log3 $hash, 1, "[Alarm] Delay time $aval[3] for alarmActor $dev to large as single number, maximum 3559 seconds";;
-        $aval[3] = "59:59";
-      }else{
-        my $min = int($aval[3]/60);
-        my $sec = $aval[3]%60;
-        $aval[3] = sprintf("%02d:%02d",$min,$sec);
-      }      
-      $chg     = 1;
-    }elsif( $aval[3] !~ /^(\d\d:)?\d?\d:\d\d/ ){
-      Log3 $hash, 1, "[Alarm] Delay time $aval[3] ill defined for alarmActor $dev";
-      $aval[3] = "0:00";
-      $chg     = 1;
-    }
-    
-    if( $chg==1 ){
-      CommandAttr(undef,$dev.' alarmSettings '.join('|',@aval));
-    }
+    #-- no delay given. The stored attribute is never rewritten here
+    $aval[3] = "0:00"
+      if( !defined($aval[3]) );
   }
   return @aval;
 }
@@ -636,15 +657,8 @@ sub Alarm_Exec($$$$$){
            $dur = eval($dur);
          }
       
-         my @dt  = split(':',$dur);
-         if( (int(@dt)>3) || (int(@dt)<2) || ($dt[0] > 23) || ($dt[0] < 0) || ($dt[1] > 59) || ($dt[1] < 0) ){
-           Log3 $hash,1,"[Alarm $level] Cannot be executed due to wrong time spec $dur for level".$level."autocan";
-           return;
-         }
-         
          my $stp = $st[0]*60+$st[1];
          my $etp = $et[0]*60+$et[1];
-         my $dtp = $dt[0]*60+$dt[1];
      
          my ($sec, $min, $hour, $day, $month, $year, $wday, $yday, $isdst) = localtime(time);
          my $ntp = $hour*60+$min;
@@ -676,16 +690,12 @@ sub Alarm_Exec($$$$$){
               $msg = "[Alarm $level] raised from device $dev with event $evt";
               
               #-- set up timer for auto cancel
-              if( $dur ne "0:00" ){
-                my ($err, $hr, $min, $sec) = GetTimeSpec($dur);
-                if( $err ){
-                  Log3 $hash,1,"[Alarm $level] Cannot schedule automatic cancel: $err";
-                }else{
-                  my $sleepid = "alarm".$level.".autocancel";
-                  my $delaysec = $hr * 3600 + $min * 60 + $sec;
-                  my $cmd = "sleep ".$delaysec." ".$sleepid." quiet;{Alarm_Exec('$name',$level,'".$alarm_tt->{"autocan"}."','dummy','off')}";
-                  fhem($cmd);
-                }
+              my $delaysec = Alarm_parseDuration($dur,"hh:mm");
+              if( !defined($delaysec) ){
+                Log3 $hash,1,"[Alarm $level] Raised without automatic cancel due to wrong time spec ".($dur // "")." for level".$level."autocan";
+              }elsif( $delaysec > 0 ){
+                my $sleepid = "alarm".$level.".autocancel";
+                fhem("sleep ".$delaysec." ".$sleepid." quiet;{Alarm_Exec('$name',$level,'".$alarm_tt->{"autocan"}."','dummy','off')}");
               }
               
               #-- calling actors AFTER state update
@@ -799,11 +809,12 @@ sub Alarm_Arm($$$$$){
       return "[Alarm $level] delayed arming ignored, level no longer waiting";
    }
    if( ($act eq "arm") && ( $xac ne "armed")  ){
-      my $xdl     = AttrVal($name, "armdelay", 0);
+      my $xdl     = AttrVal($name, "armdelay", "0:00");
+      my $delaysec = Alarm_parseDuration($xdl,"mm:ss");
       my $cmdwait = AttrVal($name, "armwait", 0);
       
       #-- immediate arming
-      if( ($xdl eq '')||($xdl eq '0:00')||($xdl eq '00:00')||($evt eq "delay") ){
+      if( ($evt eq "delay") || (defined($delaysec) && $delaysec == 0) ){
          my $cmdact  = AttrVal($name, "armact", 0);
          #-- update state display
          $hash->{DATA}{"armstate"}{"level".$level} = "armed";
@@ -823,7 +834,7 @@ sub Alarm_Arm($$$$$){
          $msg = "[Alarm $level] armed from alarmSensor $dev with event $evt"; 
          Log3 $hash,3,$msg; 
          
-      } elsif( $xdl =~ /([0-9])?:([0-5][0-9])?/  ){
+      } elsif( defined($delaysec) ){
          #-- update state display
          $hash->{DATA}{"armstate"}{"level".$level} = "armed";
          Alarm_UpdateLevel($hash, $level, "armwait");
@@ -831,7 +842,6 @@ sub Alarm_Arm($$$$$){
          Alarm_save($hash);
          #-- compose commands TODO
          my $sleepid = sprintf("alarm%1d.arm.dly",$level);
-         my $delaysec = ((defined($1) ? $1 : 0) * 60) + (defined($2) ? $2 : 0);
          $cmd = sprintf('sleep %d %s quiet;{Alarm_Arm("%s",%1d,"%s","delay","arm")}',
             $delaysec,$sleepid,$name,$level,$dev);
          $msg = "[Alarm $level] will be armed from alarmSensor $dev with event $evt, delay $xdl"; 
@@ -841,7 +851,7 @@ sub Alarm_Arm($$$$$){
          fhem($cmdwait);
          Log3 $hash,1,$msg; 
       }else{
-         $msg = "[Alarm $level] cannot be armed due to wrong delay timespec"; 
+         $msg = "[Alarm $level] cannot be armed due to wrong delay timespec $xdl"; 
          Log3 $hash,1,$msg; 
       }
    #-- disarming implies canceling as well
@@ -1025,30 +1035,15 @@ sub Alarm_CreateNotifiers($){
                    next;
                  }
                  if( index($aval[0],"alarm".$level) != -1 ){
-                    #-- activate without delay 
-                    if(( $aval[3] eq "" )||($aval[3] =~ /(00:)?0?0:00/)){
-                       $cmd  .= $aval[1].';';
-                    #-- activate with delay
-                    } else {
-                       my @tarr = split(':',$aval[3]);
-                       my $delay;
-                       if( int(@tarr) == 2
-                           && $tarr[0] =~ /^\d+$/
-                           && $tarr[1] =~ /^\d+$/ ){
-                         $delay = $tarr[0] * 60 + $tarr[1];
-                       }elsif( int(@tarr) == 3
-                              && $tarr[0] =~ /^\d+$/
-                              && $tarr[1] =~ /^\d+$/
-                              && $tarr[2] =~ /^\d+$/ ){
-                         $delay = $tarr[0] * 3600 + $tarr[1] * 60 + $tarr[2];
-                       }else{
-                         Log3 $name,1,"[Alarm $level] Invalid delay specification for actor $d, executing immediately";
-                       }
-                       if( defined($delay) && $delay > 0 ){
-                         push @{ $delayed{$delay} }, $aval[1];
-                       }else{
-                         $cmd .= $aval[1].';';
-                       }
+                    my $delay = Alarm_parseActorDelay($aval[3]);
+                    if( !defined($delay) ){
+                       Log3 $hash,1,"[Alarm $level] Wrong delay time $aval[3] for alarmActor $d, actor will be ignored";
+                       next;
+                    }
+                    if( $delay > 0 ){
+                       push @{ $delayed{$delay} }, $aval[1];
+                    }else{
+                       $cmd .= $aval[1].';';
                     }
                     $cmd2 .= $aval[2].';'
                       if( $aval[2] ne '' );
@@ -1409,8 +1404,9 @@ sub Alarm_Html($){
     $ret .= "<tr class=\"odd\"><td class=\"col1\" style=\"text-align:right\">".$alarm_tt->{"armbutton"}."&nbsp;&#8608;</td>";
     $ret .=                    "<td class=\"col2\" style=\"text-align:right\"> ".$alarm_tt->{"waitaction"}." ";
     $ret .= sprintf("<input type=\"text\" id=\"armwait\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "armwait","") eq "1")?"":AttrVal($name, "armwait","")); 
-    $ret .=               "</td><td class=\"col3\" rowspan=\"2\"> &#8628 ".$alarm_tt->{"delay"}."<br> &#8626;";
-    $ret .= sprintf("<input type=\"text\" id=\"armdelay\" size=\"4\" maxlength=\"5\" value=\"%s\"/>",(AttrVal($name, "armdelay","0:00") eq "1")?"":AttrVal($name, "armdelay","0:00"));
+    $ret .=               "</td><td class=\"col3\" rowspan=\"2\"> &#8628 ".$alarm_tt->{"delay"}." [hh:mm:ss]<br> &#8626;";
+    my $xdl = AttrVal($name, "armdelay","0:00");
+    $ret .= sprintf("<input type=\"text\" id=\"armdelay\" size=\"8\" maxlength=\"8\" value=\"%s\"/>",($xdl eq "1")?"":Alarm_showDuration($xdl,Alarm_parseDuration($xdl,"mm:ss")));
     $ret .=               "</td></tr>\n"; 
     $ret .= "<tr class=\"even\"><td class=\"col1\"></td><td class=\"col2\" style=\"text-align:right\">".$alarm_tt->{"armaction"}." ";
     $ret .= sprintf("<input type=\"text\" id=\"armaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "armact","") eq "1")?"":AttrVal($name, "armact","")); 
@@ -1423,7 +1419,7 @@ sub Alarm_Html($){
     $ret .= "<tr class=\"odd\"><td colspan=\"3\"style=\"padding:20px 0 20px 0;\"><table><tr><td></td><td></td><td class=\"col2\" colspan=\"3\">".$alarm_tt->{"time"}." [hh:mm]<td/></tr>".
             "<tr><td class=\"col1\"  style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"level"}."</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"cond"}.
             "</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"start"}."</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"end"}.
-            "</td><td class=\"col2\" style=\"padding:0 10px 0 15px;\">".$alarm_tt->{"autocan"}.
+            "</td><td class=\"col2\" style=\"padding:0 10px 0 15px;\">".$alarm_tt->{"autocan"}."<br/>[hh:mm:ss]".
             "</td><td class=\"col3\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"messagepart"}." II</td>".
             "<td class=\"col4\"style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"arm"}."</td><td class=\"col4\">".$alarm_tt->{"cancel"}."</td></tr>\n";
     #-- foreach level
@@ -1439,6 +1435,8 @@ sub Alarm_Html($){
       my $oval = AttrVal($name, "level".$k."autocan", "0:00");
       $oval = ""
         if( $oval eq "1");
+      $oval = Alarm_showDuration($oval,Alarm_parseDuration($oval,"hh:mm"))
+        if( $oval ne "" );
       my $mval = AttrVal($name, "level".$k."msg", "--");
       $mval = ""
         if( $mval eq "1");
@@ -1448,7 +1446,7 @@ sub Alarm_Html($){
       $ret .=                          "<td class=\"col2\" style=\"padding:0 10px 0 10px;\"><input type=\"text\" id=\"l".$k."c\" size=\"15\" maxlength=\"512\" value=\"$cval\"/></td><td class=\"col2\">".
                                                           "<input type=\"text\" id=\"l".$k."s\" size=\"4\" maxlength=\"120\" value=\"$sval\"/></td><td class=\"col2\">".
                                                           "<input type=\"text\" id=\"l".$k."e\" size=\"4\" maxlength=\"120\" value=\"$eval\"/></td><td class=\"col2\">".
-                                                          "<input type=\"text\" id=\"l".$k."o\" size=\"4\" maxlength=\"120\" value=\"$oval\"/></td>".
+                                                          "<input type=\"text\" id=\"l".$k."o\" size=\"8\" maxlength=\"120\" value=\"$oval\"/></td>".
               "<td class=\"col3\"><input type=\"text\" id=\"l".$k."m\" size=\"25\" maxlength=\"256\" value=\"$mval\"/></td>";
       $ret .= sprintf("<td class=\"col4\" width=\"30px\" align=\"center\"><input type=\"checkbox\" id=\"l".$k."x\" %s onclick=\"javascript:alarm_arm('$name','$k')\"/>",($xval eq "armed")?"checked=\"checked\"":"").
               "</td><td class=\"col4\"><input type=\"button\" value=\"".$alarm_tt->{"cancel"}."\" onclick=\"javascript:alarm_cancel('$name','$k')\"/></td></tr>\n";
@@ -1500,7 +1498,7 @@ sub Alarm_Html($){
     $ret .= "</td><td class=\"col3\">".$alarm_tt->{"unsetaction"};
     $ret .= "&nbsp; (".$alarm_tt->{"testaction"}.")"
              if( AttrVal($name,"testbutton",0) == 1);
-    $ret .= "</td><td class=\"col4\">".$alarm_tt->{"delay"}."<br/>[hh:]mm:ss</td></tr>\n";
+    $ret .= "</td><td class=\"col4\">".$alarm_tt->{"delay"}."<br/>[hh:mm:ss]</td></tr>\n";
     foreach my $d (sort keys %defs ) {
        next if(IsIgnored($d));
        if( AttrVal($d, "alarmDevice","") eq "Actor" ) {
@@ -1508,7 +1506,7 @@ sub Alarm_Html($){
            #-- escaping before HTML publish
            $aval[1] = Alarm_escape($aval[1],"beforehtml");
            $aval[2] = Alarm_escape($aval[2],"beforehtml");
-           $aval[3] = Alarm_escape($aval[3],"beforehtml");
+           $aval[3] = Alarm_escape(Alarm_showDuration($aval[3],Alarm_parseActorDelay($aval[3])),"beforehtml");
            $row++;
            $ret .= sprintf("<tr class=\"%s\" informId=\"$d\" name=\"actor\">", ($row&1)?"odd":"even");
            $ret .= "<td width=\"120\" class=\"col1\"><a href=\"$FW_ME?detail=$d\">$d</a></td>\n";
@@ -1523,7 +1521,7 @@ sub Alarm_Html($){
            $ret .= "<input type=\"text\" name=\"alarmoff\" size=\"30\" maxlength=\"512\" value=\"$aval[2]\"/>";
            $ret .= "&nbsp;<input type=\"button\" value=\"T\" onclick=\"javascript:alarm_testaction('$name','$d','unset')\"/>"
              if( AttrVal($name,"testbutton",0) == 1);
-           $ret .= "</td><td class=\"col4\"><input type=\"text\" name=\"delay\" size=\"5\" maxlength=\"8\" value=\"$aval[3]\"/></td></tr>\n";
+           $ret .= "</td><td class=\"col4\"><input type=\"text\" name=\"delay\" size=\"8\" maxlength=\"8\" value=\"$aval[3]\"/></td></tr>\n";
        }
     } 
 	$ret .= "</table></td></tr>\n";
@@ -1626,8 +1624,10 @@ sub Alarm_Html($){
                 <br />four color specifications to signal the states disarmed (default <span style="color:lightgray">lightgray</span>), 
                 armwait (default <span style="color:#ffe658">#ffe658</span>), 
                 armed (default <span style="color:#53f3c7">#53f3c7</span>) and alarmed (default <span style="color:#fd5777">#fd5777</span>)</li>
-            <li><a name="alarm_armdelay"><code>attr &lt;name&gt; armdelay <i>mm:ss</i></code></a>
-                <br />time until the arming of an alarm becomes operative (0:00 - 9:59 allowed)</li>
+            <li><a name="alarm_armdelay"><code>attr &lt;name&gt; armdelay <i>hh:mm:ss</i></code></a>
+                <br />time until the arming of an alarm becomes operative, e.g. <code>00:01:30</code> for 90 seconds. Default: no delay.
+                Two parts are read as <i>mm:ss</i>.
+                With an invalid value the alarm is not armed and an error is logged.</li>
             <li><a name="alarm_armwait"><code>attr &lt;name&gt; armwait <i>action</i></code></a>
                 <br />FHEM action to be carried out immediately after the arm event</li>
             <li><a name="alarm_armact"><code>attr &lt;name&gt; armact <i>action</i></code></a>
@@ -1640,7 +1640,17 @@ sub Alarm_Html($){
                 hold the alarm setup. They should not be changed by hand, but through the web
                 interface to avoid confusion: <code>level&lt;level&gt;cond, level&lt;level&gt;start, level&lt;level&gt;end, level&lt;level&gt;autocan,
                     level&lt;level&gt;msg, level&lt;level&gt;onact,
-                    level&lt;level&gt;offact</code></li>
+                    level&lt;level&gt;offact</code>
+                <br />Time formats: The web interface shows and stores <i>hh:mm:ss</i>, and 0:00 for no delay. Existing values with two parts keep their meaning
+                and are stored as <i>hh:mm:ss</i> when the parameters are set in the web interface. Older versions of this module misread
+                some of these values, therefore check <code>armdelay</code> and the actor delays before going back to an older version.<ul>
+                    <li><code>level&lt;level&gt;autocan</code>: time until a raised alarm is canceled automatically, e.g. <code>01:30:00</code> for 90 minutes.
+                    0:00 = no automatic cancel. Two parts are read as <i>hh:mm</i>.
+                    With an invalid value the alarm is raised without automatic cancel and an error is logged.</li>
+                    <li>Delay of an actor (last part of its attribute <code>alarmSettings</code>), e.g. <code>00:01:30</code> for 90 seconds.
+                    Two parts are read as <i>mm:ss</i>, a plain number as seconds. An actor with an invalid delay is ignored and an error is logged.
+                    A changed delay becomes effective when the parameters are set in the web interface.</li>
+                </ul></li>
             <li>Standard attributes <a href="#alias">alias</a>, <a href="#comment">comment</a>, <a
                     href="#event-on-update-reading">event-on-update-reading</a>, <a
                     href="#event-on-change-reading">event-on-change-reading</a>, <a href="#room"
@@ -1655,6 +1665,11 @@ sub Alarm_Html($){
 <h3>Alarm</h3>
 <ul>
 <a href="https://wiki.fhem.de/wiki/Modul_Alarm">Deutsche Dokumentation im Wiki</a> vorhanden, die englische Version gibt es hier: <a href="/fhem/docs/commandref.html#Alarm">Alarm</a> 
+<br/>Zeitformate: Die Weboberfläche zeigt und speichert <i>hh:mm:ss</i>, ohne Verzögerung 0:00. Vorhandene zweiteilige Werte behalten ihre Bedeutung und werden mit "Parameter setzen" als <i>hh:mm:ss</i> gespeichert. Ältere Modulversionen lesen einen Teil dieser Werte falsch, daher vor der Rückkehr zu einer älteren Version <code>armdelay</code> und die Aktorverzögerungen prüfen.<ul>
+<li><code>armdelay</code>: z.B. <code>00:01:30</code> für 90 Sekunden. Vorgabe: keine Verzögerung. Zwei Teile werden als <i>mm:ss</i> gelesen. Bei einem ungültigen Wert wird nicht scharfgeschaltet und ein Fehler geloggt.</li>
+<li><code>level&lt;level&gt;autocan</code>: Zeit bis zum automatischen Widerruf, z.B. <code>01:30:00</code> für 90 Minuten. 0:00 = kein automatischer Widerruf. Zwei Teile werden als <i>hh:mm</i> gelesen. Bei einem ungültigen Wert wird der Alarm ohne automatischen Widerruf ausgelöst und ein Fehler geloggt.</li>
+<li>Verzögerung eines Aktors (letzter Teil von <code>alarmSettings</code>): z.B. <code>00:01:30</code> für 90 Sekunden. Zwei Teile werden als <i>mm:ss</i> gelesen, eine reine Zahl als Sekunden. Ein Aktor mit ungültiger Verzögerung wird ignoriert und ein Fehler geloggt. Eine geänderte Verzögerung wirkt erst nach "Parameter setzen" in der Weboberfläche.</li>
+</ul>
 </ul>
 =end html_DE
 =cut
