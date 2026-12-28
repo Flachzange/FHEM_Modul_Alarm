@@ -2,13 +2,56 @@
 
 Development and maintenance repository for the official FHEM module `95_Alarm.pm`, originally written by Prof. Dr. Peter A. Henning.
 
-**Official installation and updates use [FHEM SVN](https://svn.fhem.de/), not this GitHub repository.** GitHub is used for source development, issues, review and tests. The initial optimization on `testing` is a development candidate, not an SVN release.
+**Official installation and updates use [FHEM SVN](https://svn.fhem.de/), not this GitHub repository.** GitHub is used for source development, issues, review and tests. The only exception is an [update source for testers](#test-version-through-fhem-update). The initial optimization on `testing` is a development candidate, not an SVN release.
 
 ## Branch strategy
 
 - `main`: the module must match the current officially published SVN source (with the SVN Id keyword unexpanded). No unreleased module changes.
 - `testing`: integration branch for unreleased development and regression tests; feature branches target it.
 - After an explicitly approved publication, import the exact resulting SVN module into `main` and record the published Git revision and SVN revision. Do not merge development code into `main` before publication. Keep the GitHub infrastructure and adopted agent rules synchronized deliberately across branches. Because the original optimization was reverted on `main`, do not rely on a plain branch merge to reconstruct the published module; import and verify the SVN source.
+
+## Test version through FHEM update
+
+For testers only. This is **not an official distribution**: `testing` contains unreleased changes that may affect alarm behavior. The update source offers only `FHEM/95_Alarm.pm`; `www/pgm2/alarm.js` keeps coming from the official source.
+
+Enter all commands one at a time in the FHEM command line. `update` runs in the background by default, so wait for it to finish before the next command.
+
+**Before you start**, back up your configuration (`fhem.cfg`, or your configDB). Returning replaces only the module, not the configuration.
+
+Set up:
+
+```text
+attr -a global exclude_from_update fhem.de.*:FHEM/95_Alarm.pm
+update add https://raw.githubusercontent.com/Flachzange/FHEM_Modul_Alarm/testing/controls_alarm.txt
+update force alarm
+shutdown restart
+```
+
+The exclusion is required. Without it, every `update` first installs the official module and then the test version again. `attr -a` keeps existing exclusions. Afterwards a normal `update` also fetches new test versions.
+
+Show timestamp (UTC) and size of the test version fetched last. `main` and `testing` both report version `5.0`, so the version number does not tell them apart:
+
+```text
+{ (FileRead({FileName=>"./FHEM/controls_alarm.txt", ForceType=>"file"}))[1] }
+```
+
+Return to the official version:
+
+```text
+update delete https://raw.githubusercontent.com/Flachzange/FHEM_Modul_Alarm/testing/controls_alarm.txt
+attr -r global exclude_from_update fhem.de.*:FHEM/95_Alarm.pm
+update 95_Alarm.pm fhem
+shutdown restart
+```
+
+Then restore your configuration backup, or check all time fields: the published module misreads three-part times such as `00:00:30` saved by the test version, so a level may never be armed. See [issue #1](https://github.com/Flachzange/FHEM_Modul_Alarm/issues/1).
+
+Known limits:
+
+- `update 95_Alarm.pm` without a source name ignores the exclusion and downloads both versions. Use `update force alarm` for the test version and `update 95_Alarm.pm fhem` for the official one.
+- Do not rely on `restore`: FHEM keeps one restore directory per day, so a second update on the same day overwrites the saved module.
+- `update` shows `404: Not Found` under "New entries in the CHANGED file", because the source has no `CHANGED` file. This has no effect.
+- GitHub caches files for up to 5 minutes. If `update` reports an unexpected size shortly after a change, the installed file stays; repeat the update later.
 
 ## Source and release baseline
 
@@ -32,6 +75,14 @@ prove -v tests/
 ```
 
 The Python checks cover source comparison, SVN keyword and line-ending handling on both branches. The optimization-specific Perl tests are on `testing`; they must not be used to assert the old upstream implementation passes the optimization regressions. The Perl checks exercise the actual `Alarm_Exec`, `Alarm_Arm`, `Alarm_CreateNotifiers` and `Alarm_getsettings` with stubs for FHEM. `tests/alarm-config.t` runs them on a complete synthetic configuration (`tests/fixtures/alarm-config.cfg`) before and after saving the displayed values. They do not execute real notifications, actors, timers, persistence or the web interface. Locally these Perl checks passed with a temporary JSON::PP shim (no JSON operations exercised). Real FHEM integration, reentrancy, lifecycle and actual SVN/SSH publication checks remain required before release. See [issue #1](https://github.com/Flachzange/FHEM_Modul_Alarm/issues/1) for the separate time-format modernization.
+
+Every change to the module must also update the source for testers:
+
+```sh
+python3 scripts/update-controls.py
+```
+
+Commit the resulting `controls_alarm.txt` with the module. CI only checks it: the size must match, and in pull requests the timestamp must be newer if the module changed.
 
 ## Local SVN publication
 
@@ -58,4 +109,4 @@ Only after explicit approval, using the same baseline and target:
 python scripts/publish-svn.py --checkout $svn --base-ref $base --ref $ref --commit --message "95_Alarm: optimize timers and reading updates"
 ```
 
-The commit step requires an already staged, matching module and rechecks the SVN baseline. It commits only `FHEM/95_Alarm.pm`. After a successful release, import the exact resulting SVN module into `main` and record the published Git commit and resulting SVN revision. Use the refreshed `main` as the next publication baseline. No SVN credentials or release automation run on GitHub Actions.
+The commit step requires an already staged, matching module and rechecks the SVN baseline. It commits only `FHEM/95_Alarm.pm`. After a successful release, import the exact resulting SVN module into `main` and record the published Git commit and resulting SVN revision. Use the refreshed `main` as the next publication baseline. Make sure that `testing` contains at least the published state, so that the update source for testers never offers an older module than the official one. No SVN credentials or release automation run on GitHub Actions.
