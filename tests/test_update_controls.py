@@ -39,5 +39,13 @@ class ControlsEntry(unittest.TestCase):
         self.assertIsNone(controls.check(b"abc", old, b"abc", old))
 
 
+class ChangedFile(unittest.TestCase):
+    def test_update_shows_all_lines(self):
+        lines = (controls.ROOT / "CHANGED").read_bytes().decode("ascii").splitlines()
+        self.assertNotIn("", lines)
+        self.assertLessEqual(max(map(len, lines)), 80)
+        self.assertLessEqual(len([line for line in lines if not line.startswith("#")]), 25)
+
+
 if __name__ == "__main__":
     unittest.main()

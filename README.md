@@ -27,7 +27,7 @@ update force alarm
 shutdown restart
 ```
 
-The exclusion is required. Without it, every `update` first installs the official module and then the test version again. `attr -a` keeps existing exclusions. Afterwards a normal `update` also fetches new test versions.
+The exclusion is required. Without it, every `update` first installs the official module and then the test version again. `attr -a` keeps existing exclusions. Afterwards a normal `update` also fetches new test versions. Whenever there is a new one, `update` and `update check` list all changes compared to the official version, taken from [CHANGED](CHANGED).
 
 Show timestamp (UTC) and size of the test version fetched last. `main` and `testing` both report version `5.0`, so the version number does not tell them apart:
 
@@ -50,7 +50,6 @@ Known limits:
 
 - `update 95_Alarm.pm` without a source name ignores the exclusion and downloads both versions. Use `update force alarm` for the test version and `update 95_Alarm.pm fhem` for the official one.
 - Do not rely on `restore`: FHEM keeps one restore directory per day, so a second update on the same day overwrites the saved module.
-- `update` shows `404: Not Found` under "New entries in the CHANGED file", because the source has no `CHANGED` file. This has no effect.
 - GitHub caches files for up to 5 minutes. If `update` reports an unexpected size shortly after a change, the installed file stays; repeat the update later.
 
 ## Source and release baseline
@@ -82,7 +81,7 @@ Every change to the module must also update the source for testers:
 python3 scripts/update-controls.py
 ```
 
-Commit the resulting `controls_alarm.txt` with the module. CI only checks it: the size must match, and in pull requests the timestamp must be newer if the module changed.
+Commit the resulting `controls_alarm.txt` with the module, and describe user-visible changes in [CHANGED](CHANGED). CI only checks it: the size must match, and in pull requests the timestamp must be newer if the module changed.
 
 ## Local SVN publication
 
@@ -109,4 +108,4 @@ Only after explicit approval, using the same baseline and target:
 python scripts/publish-svn.py --checkout $svn --base-ref $base --ref $ref --commit --message "95_Alarm: optimize timers and reading updates"
 ```
 
-The commit step requires an already staged, matching module and rechecks the SVN baseline. It commits only `FHEM/95_Alarm.pm`. After a successful release, import the exact resulting SVN module into `main` and record the published Git commit and resulting SVN revision. Use the refreshed `main` as the next publication baseline. Make sure that `testing` contains at least the published state, so that the update source for testers never offers an older module than the official one. No SVN credentials or release automation run on GitHub Actions.
+The commit step requires an already staged, matching module and rechecks the SVN baseline. It commits only `FHEM/95_Alarm.pm`. After a successful release, import the exact resulting SVN module into `main` and record the published Git commit and resulting SVN revision. Use the refreshed `main` as the next publication baseline. Make sure that `testing` contains at least the published state, so that the update source for testers never offers an older module than the official one, and remove the published entries from `CHANGED`. No SVN credentials or release automation run on GitHub Actions.
