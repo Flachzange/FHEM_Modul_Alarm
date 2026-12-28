@@ -1,0 +1,20 @@
+# Test version of 95_Alarm.pm: changes compared to the official FHEM version.
+# FHEM update shows the lines up to the first empty line, at most 25.
+# Keep it in ASCII and 80-char wide. Do not insert empty lines.
+ - 95_Alarm: TEST VERSION, not an official release. Changes compared to the
+             official version, see also github.com/Flachzange/FHEM_Modul_Alarm
+ - ATTENTION: back up your configuration first. After "Set Parameters" the
+             official version misreads the stored times: with armdelay
+             00:00:30 a level is never armed, actors may act immediately.
+ - change:   web interface shows and stores all times as hh:mm:ss. Old values
+             with two parts keep their meaning
+ - bugfix:   actor delays such as 10:00, 20:00 or 00:00:30 are no longer
+             executed immediately (effective after "Set Parameters")
+ - bugfix:   armdelay 12:30 and 00:01:30 wait for the full time
+ - change:   armdelay not set or 0 arms immediately
+ - change:   invalid times are logged. armdelay: level is not armed, actor:
+             actor is ignored, autocan: alarm without automatic cancel
+ - bugfix:   opening the alarm page no longer changes alarmSettings
+ - bugfix:   canceling a level no longer stops delayed actions of other levels
+ - change:   delays use sleep instead of temporary at devices. Disarming no
+             longer creates the short events canceled and armed
