@@ -11,6 +11,7 @@ sub Log3($$$) {}
 sub Log($$) {}
 sub AttrVal($$$) {my ($n,$a,$default)=@_; return $attr{$n}{$a}//$default}
 sub IsIgnored {0}
+sub IsDisabled {0}
 sub TimeNow {'now'}
 sub toJSON {'{}'}
 sub FileWrite {undef}

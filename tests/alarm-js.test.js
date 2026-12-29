@@ -7,8 +7,8 @@ const vm = require('node:vm');
 
 const SPECIAL = `{"a" ne 'b' && 1+1 ? "50%25 #ü" : a\\|b;$x=1}`;
 
-function page(value = SPECIAL) {
-    const sent = [], messages = [], timers = new Map();
+function page(value = SPECIAL, alarmstored) {
+    const sent = [], messages = [], timers = new Map(), inputs = [];
     const input = value => ({ children: [{ value }] });
     const row = (name, last) => ({
         children: [{}, { id: name, children: [{ checked: true }] }, input(SPECIAL), input(SPECIAL), last]
@@ -18,7 +18,9 @@ function page(value = SPECIAL) {
     const context = vm.createContext({
         alarmno: 1,
         XMLHttpRequest: function () { this.open = this.send = () => {}; this.getResponseHeader = () => 'token'; },
+        ...(alarmstored && { alarmstored }),
         document: {
+            addEventListener: (type, fn) => inputs.push(fn),
             location: { href: '', pathname: '/fhem', protocol: 'http:', host: 'fhem' },
             getElementById: () => ({ value }),
             getElementsByName: name => [name == 'sensor' ? row('Sensor', select) : row('Actor', input('0:05'))]
@@ -33,7 +35,7 @@ function page(value = SPECIAL) {
     context.alarm_set('Alarm', button);
     // decode like FW_digestCgi in 01_FHEMWEB.pm
     const command = url => decodeURIComponent(url.split('&').find(p => p.startsWith('cmd.')).replace(/\+/g, ' ').replace(/^[^=]*=/, ''));
-    return { sent, messages, timers, button, tick, context, command, creates: () => sent.filter(r => r.url.includes('CreateNotifiers')).length };
+    return { sent, inputs, messages, timers, button, tick, context, command, creates: () => sent.filter(r => r.url.includes('CreateNotifiers')).length };
 }
 
 test('all values arrive unchanged', () => {
@@ -61,7 +63,7 @@ for (const empty of ['', ' ']) {
 }
 
 test('notifiers are created once, after all answers in any order', () => {
-    const { sent, messages, timers, button, tick, creates } = page();
+    const { sent, inputs, messages, timers, button, tick, creates } = page();
     const saves = sent.slice().reverse();
     saves.forEach((r, i) => {
         assert.strictEqual(creates(), 0, `before answer ${i + 1} of ${saves.length}`);
@@ -74,9 +76,9 @@ test('notifiers are created once, after all answers in any order', () => {
     assert.ok(!button.disabled);
     assert.strictEqual(tick.style.visibility, 'visible');
     assert.deepStrictEqual(messages, []);
-    assert.strictEqual(timers.size, 1);
-    [...timers.values()][0]();
-    assert.strictEqual(tick.style.visibility, 'hidden', 'the tick disappears before it is outdated');
+    assert.strictEqual(timers.size, 0);
+    inputs[0]();
+    assert.strictEqual(tick.style.visibility, 'hidden', 'the tick disappears with the next input');
 });
 
 for (const [name, saved, created] of [
@@ -114,4 +116,38 @@ test('missing answers are reported and do not create notifiers', () => {
     assert.strictEqual(creates(), 1);
     sent.at(-1).callback('Created alarm notifiers\n');
     assert.strictEqual(messages[1], '', 'the message disappears when the last answer arrives');
+});
+
+test('only values that differ from the stored ones are sent', () => {
+    const settings = last => `alarm0,|${SPECIAL}|${SPECIAL}|${last}`;
+    const names = ['armdelay', 'armwait', 'armact', 'disarmact', 'cancelact',
+        ...['cond', 'start', 'end', 'autocan', 'msg'].map(n => 'level0' + n)];
+    const stored = { Alarm: Object.fromEntries(names.map(n => [n, SPECIAL])), Sensor: { alarmSettings: settings('on') }, Actor: { alarmSettings: settings('0:05') } };
+    assert.strictEqual(page(SPECIAL, stored).creates(), 1, 'unchanged: only the notifiers');
+    assert.strictEqual(page(SPECIAL, stored).sent.length, 1);
+
+    stored.Actor.alarmSettings = settings('0:06');
+    delete stored.Alarm.level0start;
+    const { sent, command, context, button } = page(SPECIAL, stored);
+    assert.deepStrictEqual(sent.map(r => command(r.url)), [`attr Alarm level0start ${SPECIAL}`, `attr Actor alarmSettings ${settings('0:05')}`]);
+    sent[0].callback('');
+    sent[1].callback('rejected');
+    context.alarm_set('Alarm', button);
+    assert.strictEqual(command(sent.at(-1).url), `attr Actor alarmSettings ${settings('0:05')}`, 'a rejected value is sent again');
+    assert.strictEqual(sent.length, 4);
+});
+
+test('missing attributes get their default, cleared ones are deleted', () => {
+    const { sent, command } = page('', { Alarm: { armact: 'x' }, Sensor: {}, Actor: {} });
+    assert.deepStrictEqual(sent.slice(0, -2).map(r => command(r.url)), ['attr Alarm armdelay 0:00', 'deleteattr Alarm armact',
+        'attr Alarm level0cond 1', 'attr Alarm level0start 0:00', 'attr Alarm level0end 23:59', 'attr Alarm level0autocan 0:00']);
+});
+
+test('no tick if a value is edited while saving', () => {
+    const { sent, inputs, button, tick } = page();
+    sent.slice().forEach(r => r.callback(''));
+    inputs[0]();
+    sent.at(-1).callback('Created alarm notifiers\n');
+    assert.ok(!button.disabled);
+    assert.strictEqual(tick.style.visibility, 'hidden');
 });

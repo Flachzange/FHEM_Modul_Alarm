@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use Test::More;
 use FindBin;
+use JSON;
 use vars qw(%defs %attr %data %modules %intAt $FW_ME %FW_webArgs $FW_RETTYPE $FW_RET);
 
 # Checks that the alarm page shows stored values unchanged. FHEM is stubbed.
@@ -16,6 +17,7 @@ sub CommandDelete {}
 sub CommandDefine {}
 sub CommandAttr {my ($n,$a,$v)=split(' ',$_[1],3); $attr{$n}{$a}=$v; return undef}
 sub fhem {}
+sub toJSON {JSON->new->canonical->encode($_[0])}
 sub readingsSingleUpdate {$_[0]{READINGS}{$_[1]}{VAL}=$_[2]}
 # copy of 01_FHEMWEB.pm (fhem-mirror, 2026-12-28): " is not escaped
 sub FW_htmlEscape($) {
@@ -78,4 +80,14 @@ $html=Alarm_Html($al);
 for my $name (qw(armwait armact disarmact cancelact level3msg)) {
     like($html,qr/ id="$field{$name}"[^>]*? value=""\/>/,"$name without attribute is shown empty");
 }
+# alarm.js compares the fields with these values
+my $stored='</script>"\\ 1';
+$attr{$al}{armact}=$stored;
+$attr{Sensor}{alarmSettings}='alarm0,|a\|b|"x"|on';
+($html)=Alarm_Html($al)=~/^var alarmstored = (.*);$/m;
+unlike($html,qr/</,'stored values cannot end the script');
+$html=decode_json($html);
+is($html->{$al}{armact},$stored,'stored attribute');
+is_deeply($html->{Sensor},{alarmSettings=>$attr{Sensor}{alarmSettings}},'stored sensor settings, nothing else');
+ok(!exists $html->{$al}{armwait},'missing attribute is missing');
 done_testing();

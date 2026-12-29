@@ -9,9 +9,11 @@ sub Log($$) {}
 sub AttrVal($$$) {my ($n,$a,$default)=@_; return $attr{$n}{$a}//$default}
 sub fhem {push @cmds,$_[0]; return undef}
 sub FW_htmlEscape($) {return $_[0]}
-sub CommandDefine {push @defined,$_[1]; return undef}
+sub CommandDefine {push @defined,$_[1]; my ($n,$t,$def)=split(' ',$_[1],3); $defs{$n}={NAME=>$n,TYPE=>$t,DEF=>$def}; return undef}
 sub CommandAttr {my ($n,$a,$v)=split(' ',$_[1],3); push @attrcmds,"$n $a"; $attr{$n}{$a}=$v; return undef}
 sub IsIgnored {0}
+my %disabled;
+sub IsDisabled {$disabled{$_[0]} // 0}
 sub TimeNow {'now'}
 sub toJSON {'{}'}
 sub FileWrite {undef}
@@ -187,6 +189,26 @@ for my $case (['v\d+','v\d+'],['v1\.5','v1\.5'],['\(a\)','\(a\)'],['(a\|b\d)','(
               {'0.off'=>"(S:$regexp)",'0.on'=>"(S:$regexp)"},"regexp $stored cancels and raises");
 }
 is_deeply(notifiers(Off=>'alarm0,|S:a%7Cb||off'),{'0.off'=>'(S:a|b)'},'%7C of a canceling sensor is still a pipe');
+
+# a second run changes only what is different
+my @sensors=(Off=>'alarm0,|Off:on||off',On=>'alarm0,|On:on||on',Arm=>'alarm0,|Arm:on||arm',Disarm=>'alarm0,|Disarm:on||disarm');
+notifiers(@sensors);
+$defs{Actor}={NAME=>'Actor',TYPE=>'dummy'};
+$attr{Actor}={alarmDevice=>'Actor',alarmSettings=>'alarm0,|set X on|set X off|0:00'};
+sub again {(@defined,@deleted,@attrcmds)=(); Alarm_CreateNotifiers('AlarmTest'); return [[sort @deleted],[sort map {(split ' ')[0]} @defined]]}
+is_deeply(again(),[[],[]],'an added actor does not touch the notifiers');
+is_deeply(\@attrcmds,['AlarmTest level0onact','AlarmTest level0offact'],'only the action lists are written');
+again();
+is_deeply(\@attrcmds,[],'nothing is written without a change');
+$attr{On}{alarmSettings}='alarm0,|On:off||on';
+is_deeply(again(),[['alarm0.on.N'],['alarm0.on.N']],'only the changed notifier is created again');
+$disabled{'alarm0.off.N'}=1;
+is_deeply(again(),[['alarm0.off.N'],['alarm0.off.N']],'a disabled notifier is created again');
+%disabled=();
+delete $attr{Arm};
+is_deeply(again(),[['alarm0.arm.N'],[]],'a notifier without sensor is deleted');
+$attr{AlarmTest}{level0start}='x';
+is_deeply(again(),[[map {"alarm0.$_.N"} qw(disarm off on)],[]],'a level with an invalid start loses all notifiers');
 
 # actions and message without attribute, as after clearing the fields (#8)
 for my $case ([undef,'m'],['text','m text'],['0','m 0']) {
