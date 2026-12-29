@@ -8,25 +8,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = "FHEM/95_Alarm.pm"
+FILES = ("FHEM/95_Alarm.pm", "www/pgm2/alarm.js")
 CONTROLS = "controls_alarm.txt"
-ENTRY = re.compile(r"UPD (\d{4}-\d\d-\d\d_\d\d:\d\d:\d\d) (\d+) " + re.escape(MODULE) + r"\n")
+ENTRY = re.compile(r"UPD (\d{4}-\d\d-\d\d_\d\d:\d\d:\d\d) (\d+) (\S+)\n")
 
 
-def entry(module, now):
-    return f"UPD {now:%Y-%m-%d_%H:%M:%S} {len(module)} {MODULE}\n"
+def entries(contents, now):
+    """All files get the same timestamp, so FHEM always fetches them together."""
+    return "".join(f"UPD {now:%Y-%m-%d_%H:%M:%S} {len(contents[path])} {path}\n" for path in FILES)
 
 
-def check(module, controls, base_module=None, base_controls=None):
-    """Return an error message, or None if the entry is valid."""
-    current = ENTRY.fullmatch(controls)
-    if not current:
-        return f"{CONTROLS} must contain exactly one entry for {MODULE}"
-    if int(current[2]) != len(module):
-        return f"{CONTROLS} lists {current[2]} bytes, {MODULE} has {len(module)}"
-    previous = ENTRY.fullmatch(base_controls or "")
-    if previous and module != base_module and current[1] <= previous[1]:
-        return f"{MODULE} changed, but the timestamp in {CONTROLS} is not newer"
+def check(contents, controls, base_contents=None, base_controls=None):
+    """Return an error message, or None if the entries are valid."""
+    current = ENTRY.findall(controls)
+    if ENTRY.sub("", controls) or [path for _, _, path in current] != list(FILES):
+        return f"{CONTROLS} must contain exactly one entry each for {' and '.join(FILES)}"
+    previous = {path: time for time, _, path in ENTRY.findall(base_controls or "")}
+    for time, size, path in current:
+        if int(size) != len(contents[path]):
+            return f"{CONTROLS} lists {size} bytes, {path} has {len(contents[path])}"
+        if path in previous and contents[path] != base_contents[path] and time <= previous[path]:
+            return f"{path} changed, but the timestamp in {CONTROLS} is not newer"
     return None
 
 
@@ -45,14 +47,15 @@ def main():
     args = parser.parse_args()
     if args.base and not args.check:
         parser.error("--base requires --check")
-    module = (ROOT / MODULE).read_bytes()
-    if b"\r\n" in module:
-        sys.exit(f"{MODULE} has CRLF line endings, but GitHub serves LF: check it out again")
+    contents = {path: (ROOT / path).read_bytes() for path in FILES}
+    for path, data in contents.items():
+        if b"\r\n" in data:
+            sys.exit(f"{path} has CRLF line endings, but GitHub serves LF: check it out again")
     if not args.check:
-        (ROOT / CONTROLS).write_bytes(entry(module, datetime.now(timezone.utc)).encode())
+        (ROOT / CONTROLS).write_bytes(entries(contents, datetime.now(timezone.utc)).encode())
         return
-    base = (git_file(args.base, MODULE), git_file(args.base, CONTROLS)) if args.base else (None, None)
-    error = check(module, (ROOT / CONTROLS).read_bytes().decode(),
+    base = ({path: git_file(args.base, path) for path in FILES}, git_file(args.base, CONTROLS)) if args.base else (None, None)
+    error = check(contents, (ROOT / CONTROLS).read_bytes().decode(),
                   base[0], base[1].decode() if base[1] else None)
     if error:
         sys.exit(f"{error}. Run: python3 scripts/update-controls.py")

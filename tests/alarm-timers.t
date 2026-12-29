@@ -8,6 +8,7 @@ sub Log3($$$) {push @log,$_[2]}
 sub Log($$) {}
 sub AttrVal($$$) {my ($n,$a,$default)=@_; return $attr{$n}{$a}//$default}
 sub fhem {push @cmds,$_[0]; return undef}
+sub FW_htmlEscape($) {return $_[0]}
 sub CommandDefine {push @defined,$_[1]; return undef}
 sub CommandAttr {my ($n,$a,$v)=split(' ',$_[1],3); push @attrcmds,"$n $a"; $attr{$n}{$a}=$v; return undef}
 sub IsIgnored {0}

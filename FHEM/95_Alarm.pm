@@ -460,17 +460,22 @@ sub Alarm_showDuration($$){
 # 
 # Parameter hash = hash of Alarm device
 #           dev = name of device addressed
+#           type = Actor or Sensor
+#           raw = 1: keep escapes as stored, for the web interface
 #
 #########################################################################################
 
-sub Alarm_getsettings($$$){
+sub Alarm_getsettings($$$;$){
 
-  my ($hash,$dev,$type) = @_;
+  my ($hash,$dev,$type,$raw) = @_;
   my $avl = AttrVal($dev, "alarmSettings","|||0:00");
-  $avl = Alarm_escape($avl,"beforesplit");
-  my @aval = split('\|',$avl,4);
-  $aval[1] = Alarm_escape($aval[1],"aftersplit");
-  $aval[2] = Alarm_escape($aval[2],"aftersplit");
+  my @aval = split(/(?<!\\)\|/,$avl,4);
+  if( !$raw ){
+    foreach my $val ( grep { defined } @aval[1,2] ){
+      $val =~ s/\\//g;
+      $val =~ s/%7C/|/g;
+    }
+  }
     
   if( $type eq "Actor"){
   #-- position 0:set by level, 1:set func, 2:unset func, 3:delay
@@ -491,26 +496,18 @@ sub Alarm_getsettings($$$){
 
 #########################################################################################
 #
-# Alarm_escape - Helper function to de-escape and to escape action parameters
+# Alarm_htmlValue - Helper function to escape a value for a double quoted HTML attribute.
+#                   FW_htmlEscape leaves the double quote untouched
 # 
-# Parameter hash = hash of Alarm device
-#           dev = name of device addressed
+# Parameter val = attribute value
 #
 #########################################################################################
 
-sub Alarm_escape($$){
-  my ($str,$type) = @_;
-
-  if( $type eq "beforesplit"){
-    $str =~ s/\\\|/%7C/g;
-  }elsif( $type eq "aftersplit"){
-    $str =~ s/\\//g;
-    $str =~ s/%7C/\|/g;
-  }elsif( $type eq "beforehtml"){
-    $str =~ s/\\//g;
-    $str =~ s/\|/\\\|/g;
-  }
-  return $str;
+sub Alarm_htmlValue($){
+  my ($val) = @_;
+  $val = FW_htmlEscape($val);
+  $val =~ s/"/&quot;/g;
+  return $val;
 }
 
 #########################################################################################
@@ -1315,7 +1312,9 @@ sub Alarm_Html($){
     my $showhelper = ($lockstate eq "unlocked") ? 1 : 0; 
 
     #--
-    $ret .= "<script type=\"text/javascript\" src=\"$FW_ME/pgm2/alarm.js\"></script><script type=\"text/javascript\">\n";
+    #-- file time in the URL, otherwise browsers use a cached alarm.js for up to 15 minutes
+    my $jstime = (stat(AttrVal("global","modpath",".")."/www/pgm2/alarm.js"))[9] // 0;
+    $ret .= "<script type=\"text/javascript\" src=\"$FW_ME/pgm2/alarm.js?v=$jstime\"></script><script type=\"text/javascript\">\n";
     $ret .= "var alarmno = ".$alarmno.";\n";
     #-- colors
     $ret .= "var disarmcolor  = \"".AttrVal($name,"disarmcolor","lightgray")."\";\n";
@@ -1403,18 +1402,18 @@ sub Alarm_Html($){
     $ret .= "<tr class=\"odd\"><td class=\"col1\" colspan=\"4\"><table id=\"armtable\" border=\"0\">\n";
     $ret .= "<tr class=\"odd\"><td class=\"col1\" style=\"text-align:right\">".$alarm_tt->{"armbutton"}."&nbsp;&#8608;</td>";
     $ret .=                    "<td class=\"col2\" style=\"text-align:right\"> ".$alarm_tt->{"waitaction"}." ";
-    $ret .= sprintf("<input type=\"text\" id=\"armwait\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "armwait","") eq "1")?"":AttrVal($name, "armwait","")); 
+    $ret .= sprintf("<input type=\"text\" id=\"armwait\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "armwait","") eq "1")?"":Alarm_htmlValue(AttrVal($name, "armwait",""))); 
     $ret .=               "</td><td class=\"col3\" rowspan=\"2\"> &#8628 ".$alarm_tt->{"delay"}." [hh:mm:ss]<br> &#8626;";
     my $xdl = AttrVal($name, "armdelay","0:00");
-    $ret .= sprintf("<input type=\"text\" id=\"armdelay\" size=\"8\" maxlength=\"8\" value=\"%s\"/>",($xdl eq "1")?"":Alarm_showDuration($xdl,Alarm_parseDuration($xdl,"mm:ss")));
+    $ret .= sprintf("<input type=\"text\" id=\"armdelay\" size=\"8\" maxlength=\"8\" value=\"%s\"/>",($xdl eq "1")?"":Alarm_htmlValue(Alarm_showDuration($xdl,Alarm_parseDuration($xdl,"mm:ss"))));
     $ret .=               "</td></tr>\n"; 
     $ret .= "<tr class=\"even\"><td class=\"col1\"></td><td class=\"col2\" style=\"text-align:right\">".$alarm_tt->{"armaction"}." ";
-    $ret .= sprintf("<input type=\"text\" id=\"armaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "armact","") eq "1")?"":AttrVal($name, "armact","")); 
+    $ret .= sprintf("<input type=\"text\" id=\"armaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "armact","") eq "1")?"":Alarm_htmlValue(AttrVal($name, "armact",""))); 
     $ret .=               "</td></tr>\n";
     $ret .="<tr class=\"odd\"><td class=\"col1\" style=\"text-align:right\">".$alarm_tt->{"disarmbutton"}."&#8608</td><td class=\"col2\" style=\"text-align:right\">".$alarm_tt->{"disarmaction"}." ";
-    $ret .= sprintf("<input type=\"text\" id=\"disarmaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "disarmact","") eq "1")?"":AttrVal($name, "disarmact","")); 
+    $ret .= sprintf("<input type=\"text\" id=\"disarmaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "disarmact","") eq "1")?"":Alarm_htmlValue(AttrVal($name, "disarmact",""))); 
     $ret .= "</td><td></td></tr><tr class=\"odd\"><td class=\"col1\" style=\"text-align:right\">".$alarm_tt->{"cancelbutton"}."&nbsp;&#8608;</td><td class=\"col2\" style=\"text-align:right\"> ".$alarm_tt->{"cancelaction"}." ";
-    $ret .= sprintf("<input type=\"text\" id=\"cancelaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "cancelact","") eq "1")?"":AttrVal($name, "cancelact","")); 
+    $ret .= sprintf("<input type=\"text\" id=\"cancelaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "cancelact","") eq "1")?"":Alarm_htmlValue(AttrVal($name, "cancelact",""))); 
     $ret .= "</td><td></td></tr></table></td></tr>";
     $ret .= "<tr class=\"odd\"><td colspan=\"3\"style=\"padding:20px 0 20px 0;\"><table><tr><td></td><td></td><td class=\"col2\" colspan=\"3\">".$alarm_tt->{"time"}." [hh:mm]<td/></tr>".
             "<tr><td class=\"col1\"  style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"level"}."</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"cond"}.
@@ -1441,6 +1440,9 @@ sub Alarm_Html($){
       $mval = ""
         if( $mval eq "1");
 
+      $_ = Alarm_htmlValue($_)
+        foreach( $cval,$sval,$eval,$oval,$mval );
+
       my $xval = $hash->{DATA}{"armstate"}{"level".$k};
       $ret .= sprintf("<tr class=\"%s\"><td class=\"col1\">".$alarm_tt->{"alarm"}." $k</td>\n", ($row&1)?"odd":"even"); 
       $ret .=                          "<td class=\"col2\" style=\"padding:0 10px 0 10px;\"><input type=\"text\" id=\"l".$k."c\" size=\"15\" maxlength=\"512\" value=\"$cval\"/></td><td class=\"col2\">".
@@ -1464,8 +1466,7 @@ sub Alarm_Html($){
        next if(IsIgnored($d));
        if( AttrVal($d, "alarmDevice","") eq "Sensor" ) {
            my $avl = AttrVal($d, "alarmSettings","");
-           #-- no escaping necessary
-           my @aval = split('\|',$avl);
+           my @aval = split(/(?<!\\)\|/,$avl);
            if( int(@aval) != 4){
              Log3 $hash, 1, "[Alarm] Settings incomplete for alarmSensor $d";
            }
@@ -1477,8 +1478,8 @@ sub Alarm_Html($){
            for( my $k=0;$k<$alarmno;$k++ ){
               $ret .= sprintf("<input type=\"checkbox\" name=\"alarm$k\" value=\"$k\" %s/>&nbsp;",(index($aval[0],"alarm".$k) != -1)?"checked=\"checked\"":""); 
            }
-           $ret .= "</td><td class=\"col3\"><input type=\"text\" name=\"alarmnotify\" size=\"30\" maxlength=\"512\" value=\"$aval[1]\"/>";
-           $ret .= "</td><td class=\"col3\"><input type=\"text\" name=\"alarmmsg\" size=\"30\" maxlength=\"512\" value=\"$aval[2]\"/></td>\n"; 
+           $ret .= "</td><td class=\"col3\"><input type=\"text\" name=\"alarmnotify\" size=\"30\" maxlength=\"512\" value=\"".Alarm_htmlValue($aval[1])."\"/>";
+           $ret .= "</td><td class=\"col3\"><input type=\"text\" name=\"alarmmsg\" size=\"30\" maxlength=\"512\" value=\"".Alarm_htmlValue($aval[2])."\"/></td>\n"; 
            $ret .= sprintf("<td class=\"col4\"><select name=\"%sonoff\"><option value=\"on\" %s>".$alarm_tt->{"raise"}."</option><option value=\"off\" %s>".$alarm_tt->{"cancel"}."</option>",
                $d,($aval[3] eq "on")?"selected=\"selected\"":"",($aval[3] eq "off")?"selected=\"selected\"":"");
            $ret .= sprintf("<option value=\"arm\" %s>".$alarm_tt->{"arm"}."</option><option value=\"disarm\" %s>".$alarm_tt->{"disarm"}."</option><select></td></tr>\n",
@@ -1502,11 +1503,10 @@ sub Alarm_Html($){
     foreach my $d (sort keys %defs ) {
        next if(IsIgnored($d));
        if( AttrVal($d, "alarmDevice","") eq "Actor" ) {
-           my @aval = Alarm_getsettings($hash,$d,"Actor");
-           #-- escaping before HTML publish
-           $aval[1] = Alarm_escape($aval[1],"beforehtml");
-           $aval[2] = Alarm_escape($aval[2],"beforehtml");
-           $aval[3] = Alarm_escape(Alarm_showDuration($aval[3],Alarm_parseActorDelay($aval[3])),"beforehtml");
+           my @aval = Alarm_getsettings($hash,$d,"Actor",1);
+           $aval[3] = Alarm_showDuration($aval[3],Alarm_parseActorDelay($aval[3]));
+           $_ = Alarm_htmlValue($_)
+             foreach( @aval[1..3] );
            $row++;
            $ret .= sprintf("<tr class=\"%s\" informId=\"$d\" name=\"actor\">", ($row&1)?"odd":"even");
            $ret .= "<td width=\"120\" class=\"col1\"><a href=\"$FW_ME?detail=$d\">$d</a></td>\n";

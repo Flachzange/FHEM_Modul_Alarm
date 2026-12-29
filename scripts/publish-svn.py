@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "FHEM/95_Alarm.pm"
-REL_URL = "^/trunk/fhem/" + MODULE
+FILES = (MODULE, "www/pgm2/alarm.js")
 ID = re.compile(rb"(?m)^# \$Id(?::[^\r\n]*?)?\$$")
 
 
@@ -43,8 +43,14 @@ def file_status(target):
     return status.get("item")
 
 
-def git_source(ref):
-    return run("git", "show", f"{ref}:{MODULE}", cwd=ROOT)
+def git_source(ref, path):
+    return run("git", "show", f"{ref}:{path}", cwd=ROOT)
+
+
+def validate(path, source):
+    source.decode("utf-8-sig")
+    if path == MODULE and (not source.startswith(b"\xef\xbb\xbf") or not ID.search(normalized(source))):
+        raise ValueError("Git source must preserve UTF-8 BOM and SVN Id keyword")
 
 
 def main():
@@ -52,7 +58,7 @@ def main():
     parser.add_argument("--checkout", required=True, type=Path, help="FHEM trunk working copy")
     parser.add_argument("--base-ref", required=True, help="Git revision matching published SVN source (normally origin/main)")
     parser.add_argument("--ref", default="HEAD", help="Approved Git revision to publish")
-    parser.add_argument("--commit", action="store_true", help="Commit previously staged module after explicit approval")
+    parser.add_argument("--commit", action="store_true", help="Commit previously staged files after explicit approval")
     parser.add_argument("--message", help="English SVN commit message")
     args = parser.parse_args()
     if args.commit and not args.message:
@@ -60,47 +66,54 @@ def main():
     if args.message and not args.commit:
         parser.error("--message is only used with --commit")
 
-    target = args.checkout.resolve() / MODULE
-    if not target.is_file():
-        raise ValueError("Expected module in existing SVN working copy")
-    rel_url = run("svn", "info", "--show-item", "relative-url", str(target)).decode().strip()
-    if rel_url != REL_URL:
-        raise ValueError(f"Unexpected SVN repository path: {rel_url}")
-    # Published main and development testing may have diverged. The SVN HEAD
-    # content comparison below is the authoritative publication guard.
-    base, source = git_source(args.base_ref), git_source(args.ref)
-    if not source.startswith(b"\xef\xbb\xbf") or not ID.search(normalized(source)):
-        raise ValueError("Git source must preserve UTF-8 BOM and SVN Id keyword")
-    source.decode("utf-8-sig")
+    # Check every file before writing any: module and alarm.js belong together
+    # and are published in one SVN commit.
+    changed = {}
+    for path in FILES:
+        target = args.checkout.resolve() / path
+        if not target.is_file():
+            raise ValueError(f"Expected {path} in existing SVN working copy")
+        rel_url = run("svn", "info", "--show-item", "relative-url", str(target)).decode().strip()
+        if rel_url != "^/trunk/fhem/" + path:
+            raise ValueError(f"Unexpected SVN repository path: {rel_url}")
+        # Published main and development testing may have diverged. The SVN HEAD
+        # content comparison below is the authoritative publication guard.
+        base, source = git_source(args.base_ref, path), git_source(args.ref, path)
+        validate(path, source)
+        differs = normalized(source) != normalized(base)
 
-    status = file_status(target)
+        status = file_status(target)
+        if not args.commit:
+            if status != "normal":
+                raise ValueError(f"{path} is not clean in SVN; do not overwrite local edits")
+            sys.stdout.buffer.write(run("svn", "update", str(target)))
+            if file_status(target) != "normal":
+                raise ValueError(f"SVN update did not leave a clean {path}")
+        elif status != ("modified" if differs else "normal"):
+            raise ValueError(f"{path} is not staged as expected; run without --commit first")
+
+        upstream = run("svn", "cat", "-r", "HEAD", str(target))
+        if normalized(upstream) != normalized(base):
+            raise ValueError(f"SVN HEAD of {path} differs from the Git baseline; reconcile upstream first")
+        current = target.read_bytes()
+        if normalized(current) != normalized(source if args.commit else base):
+            raise ValueError(f"SVN working copy of {path} differs from the "
+                             + ("approved Git revision" if args.commit else "Git baseline"))
+        if differs:
+            changed[target] = working_bytes(source, current)
+
+    if not changed:
+        print("No changes to publish.")
+        return
     if not args.commit:
-        if status != "normal":
-            raise ValueError("SVN module is not clean; do not overwrite local edits")
-        sys.stdout.buffer.write(run("svn", "update", str(target)))
-        if file_status(target) != "normal":
-            raise ValueError("SVN update did not leave a clean module")
-    elif status != "modified":
-        raise ValueError("No staged SVN module modification; run without --commit first")
+        for target, data in changed.items():
+            target.write_bytes(data)
 
-    upstream = run("svn", "cat", "-r", "HEAD", str(target))
-    if normalized(upstream) != normalized(base):
-        raise ValueError("SVN HEAD differs from the Git baseline; reconcile upstream first")
-    current = target.read_bytes()
-    if not args.commit:
-        if normalized(current) != normalized(base):
-            raise ValueError("SVN working copy differs from the Git baseline")
-        if normalized(source) == normalized(base):
-            print("No module changes to publish.")
-            return
-        target.write_bytes(working_bytes(source, current))
-    elif normalized(current) != normalized(source):
-        raise ValueError("Staged SVN file differs from the approved Git revision")
-
-    sys.stdout.buffer.write(run("svn", "diff", str(target)))
+    targets = [str(target) for target in changed]
+    sys.stdout.buffer.write(run("svn", "diff", *targets))
     if args.commit:
         sys.stdout.flush()
-        sys.stdout.buffer.write(run("svn", "commit", str(target), "-m", args.message))
+        sys.stdout.buffer.write(run("svn", "commit", *targets, "-m", args.message))
     else:
         print("\nPrepared only. Review the diff before approving the separate commit step.")
         print("Review CHANGED and commandref as applicable before publication.")
