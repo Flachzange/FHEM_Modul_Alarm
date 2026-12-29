@@ -219,7 +219,8 @@ function alarm_testaction(name, dev, type) {
 }
 
 
-function alarm_set(name) {
+// button is missing if the page comes from an older 95_Alarm.pm
+function alarm_set(name, button) {
     var val;
     var nam;
     
@@ -229,29 +230,52 @@ function alarm_set(name) {
     }
     var url = document.location.protocol + "//" + document.location.host + location;
     
+    // the green tick next to the button is shown only if FHEM reported no error
+    function setButton(busy, ok) {
+        if (button) {
+            button.disabled = busy;
+            var tick = button.nextElementSibling;
+            tick.style.visibility = ok ? 'visible' : 'hidden';
+            if (ok) {
+                setTimeout(function () { tick.style.visibility = 'hidden'; }, 5000);
+            }
+        }
+    }
+    setButton(true, false);
+
     // create the notifiers only after FHEM has answered all other requests
     var open = 0;
     var timer;
     var warned = false;
+    var failed = false;
     function save(cmd) {
         open++;
         FW_cmd(cmd, function (ret) {
             clearTimeout(timer);
             if (ret.trim()) {
+                failed = true;
                 FW_errmsg(ret, 5000);
             }
             if (--open > 0) {
                 timer = setTimeout(notSaved, 10000);
                 return;
             }
-            if (warned) {
-                FW_errmsg("");
-            }
-            FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + ' ={main::Alarm_CreateNotifiers("' + name + '")}');
+            timer = setTimeout(notSaved, 10000);
+            FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + ' ={main::Alarm_CreateNotifiers("' + name + '")}', function (ret) {
+                clearTimeout(timer);
+                var created = ret.trim() == 'Created alarm notifiers';
+                if (!created) {
+                    FW_errmsg(ret, 5000);
+                } else if (warned) {
+                    FW_errmsg("");
+                }
+                setButton(false, created && !failed);
+            });
         });
     }
     function notSaved() {
         warned = true;
+        setButton(false, false);
         FW_errmsg("Alarm: settings not completely saved, FHEM does not answer. The alarm still uses the previous actions. Please save again.");
     }
     timer = setTimeout(notSaved, 10000);
@@ -294,7 +318,7 @@ function alarm_set(name) {
     for (var k = 0;
     k < sarr.length;
     k++) {
-        nam = sarr[k].getAttribute('informId');
+        nam = sarr[k].children[1].id;
         val = "";
         for (var i = 0;
         i < alarmno;
@@ -313,7 +337,7 @@ function alarm_set(name) {
     for (var k = 0;
     k < aarr.length;
     k++) {
-        nam = aarr[k].getAttribute('informId');
+        nam = aarr[k].children[1].id;
         val = "";
         for (var i = 0;
         i < alarmno;

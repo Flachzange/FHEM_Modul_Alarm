@@ -73,7 +73,6 @@ my %alarm_transtable_EN = (
     "notifyby"          =>  "Notify by",
     "setby"             =>  "Set by",
     "regexp"            =>  "RegExp",
-    "time"              =>  "Time",
     "description"       =>  "Description",
     "settings"          =>  "Settings",
     "sensors"           =>  "Sensors",
@@ -129,7 +128,6 @@ my %alarm_transtable_EN = (
     "notifyby"          =>  "Auslösung durch",
     "setby"             =>  "Gesetzt durch",
     "regexp"            =>  "RegExp",
-    "time"              =>  "Zeit",
     "description"       =>  "Beschreibung",
     "settings"          =>  "Einstellungen",
     "sensors"           =>  "Sensoren",
@@ -1383,13 +1381,18 @@ sub Alarm_Html($){
     
     $ret .= "</script>\n";
     
+    #-- center the column headings above their fields, some FHEMWEB styles shift the fields by a left margin
+    $ret .= "<style>#levelstable td, #sensorstable .col3, #sensorstable .col4, #actorstable .col3, #actorstable .col4 { text-align:center }\n".
+            "#levelstable input, #sensorstable .col3 input, #actorstable .col3 input, #actorstable .col4 input { margin-left:0 }\n".
+            "#sensorstable .col2 input, #sensorstable .col2 span, #actorstable .col2 input, #actorstable .col2 span { display:inline-block; width:14px; margin:0 6px }</style>\n";
     $ret .= "<table class=\"roomoverview\">\n";
     #--- here we insert the icon 
-    $ret .= "<tr><td style=\"width:60px;height:80px\">";
+    $ret .= "<tr><td style=\"width:60px;height:80px;vertical-align:middle\">";
     $ret .= "<div>".Alarm_widget("name=".$name."&gstate=".$iconstate."&dstate=".$detailstate."&size=60x80")."</div>"
       if( AttrVal($name,"noicons",0)==0 );
     $ret .= "</td>";
-    $ret .= "<td style=\"width:150px;vertical-align:center\"><input type=\"button\" value=\"".$alarm_tt->{"setparms"}."\" onclick=\"javascript:alarm_set('$name')\"/></td><td>".
+    $ret .= "<td style=\"width:150px;vertical-align:middle;white-space:nowrap\"><input type=\"button\" value=\"".$alarm_tt->{"setparms"}."\" onclick=\"javascript:alarm_set('$name',this)\"/>".
+              "<span style=\"visibility:hidden;margin-left:10px;color:#4caf50;font-size:150%;vertical-align:middle\">&#10004;&#xFE0E;</span></td><td>".
               "<div id=\"hid_levels\">";
     for( my $k=0;$k<$alarmno;$k++ ){
       $ret .= "<div informId=\"$name-level".$k."\" class=\"hid_lx\" style=\"display:none\">".$hash->{READINGS}{"level".$k}{VAL}."</div>";
@@ -1416,10 +1419,9 @@ sub Alarm_Html($){
     $ret .= "</td><td></td></tr><tr class=\"odd\"><td class=\"col1\" style=\"text-align:right\">".$alarm_tt->{"cancelbutton"}."&nbsp;&#8608;</td><td class=\"col2\" style=\"text-align:right\"> ".$alarm_tt->{"cancelaction"}." ";
     $ret .= sprintf("<input type=\"text\" id=\"cancelaction\" size=\"50\" maxlength=\"512\" value=\"%s\"/>",(AttrVal($name, "cancelact","") eq "1")?"":Alarm_htmlValue(AttrVal($name, "cancelact",""))); 
     $ret .= "</td><td></td></tr></table></td></tr>";
-    $ret .= "<tr class=\"odd\"><td colspan=\"3\"style=\"padding:20px 0 20px 0;\"><table><tr><td></td><td></td><td class=\"col2\" colspan=\"3\">".$alarm_tt->{"time"}." [hh:mm]<td/></tr>".
-            "<tr><td class=\"col1\"  style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"level"}."</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"cond"}.
-            "</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"start"}."</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"end"}.
-            "</td><td class=\"col2\" style=\"padding:0 10px 0 15px;\">".$alarm_tt->{"autocan"}."<br/>[hh:mm:ss]".
+    $ret .= "<tr class=\"odd\"><td colspan=\"3\"style=\"padding:20px 0 20px 0;\"><table id=\"levelstable\"><tr><td class=\"col1\"  style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"level"}."</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"cond"}.
+            "</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"start"}."<br/>[hh:mm]</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"end"}."<br/>[hh:mm]".
+            "</td><td class=\"col2\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"autocan"}."<br/>[hh:mm:ss]".
             "</td><td class=\"col3\" style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"messagepart"}." II</td>".
             "<td class=\"col4\"style=\"padding:0 10px 0 10px;\">".$alarm_tt->{"arm"}."</td><td class=\"col4\">".$alarm_tt->{"cancel"}."</td></tr>\n";
     #-- foreach level
@@ -1461,7 +1463,7 @@ sub Alarm_Html($){
     $ret .= "<tr><td colspan=\"3\"><div class=\"devType\">".$alarm_tt->{"sensors"}."</div></td></tr>";
     $ret .= "<tr><td colspan=\"3\"><table class=\"block wide\" id=\"sensorstable\">\n"; 
     $ret .= "<tr class=\"odd\" style=\"min-width:100px\"><td/><td class=\"col2\" style=\"min-width:200px\">".$alarm_tt->{"notifyto"}." ".$alarm_tt->{"alarm"}." ".$alarm_tt->{"level"}."<br/>".
-             join("&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;",(0..($alarmno-1)))."</td><td class=\"col3\">".
+             join("",map {"<span>$_</span>&nbsp;"} (0..($alarmno-1)))."</td><td class=\"col3\">".
              $alarm_tt->{"notifyby"}." ".$alarm_tt->{"regexp"}."</td><td class=\"col3\">".$alarm_tt->{"messagepart"}." I</td><td class=\"col4\">".$alarm_tt->{"action"}."</td></tr>\n";
     foreach my $d (sort keys %defs ) {
        next if(IsIgnored($d));
@@ -1473,7 +1475,7 @@ sub Alarm_Html($){
            }
          
            $row++;
-           $ret .= sprintf("<tr class=\"%s\" informId=\"$d\" name=\"sensor\">", ($row&1)?"odd":"even");
+           $ret .= sprintf("<tr class=\"%s\" name=\"sensor\">", ($row&1)?"odd":"even");
            $ret .= "<td width=\"120\" class=\"col1\"><a href=\"$FW_ME?detail=$d\">$d</a></td>\n";
            $ret .= "<td id=\"$d\" class=\"col2\">\n";
            for( my $k=0;$k<$alarmno;$k++ ){
@@ -1493,7 +1495,7 @@ sub Alarm_Html($){
     $row=1;
     $ret .= "<tr><td colspan=\"3\"><div class=\"devType\">".$alarm_tt->{"actors"}."</div></td></tr>";
     $ret .= "<tr><td colspan=\"3\"><table class=\"block wide\" id=\"actorstable\">\n"; 
-    $ret .= "<tr class=\"odd\" style=\"min-width:100px\"><td/><td class=\"col2\" style=\"min-width:200px\">".$alarm_tt->{"setby"}." ".$alarm_tt->{"alarm"}." ".$alarm_tt->{"level"}."<br/>".join("&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;",(0..($alarmno-1))).
+    $ret .= "<tr class=\"odd\" style=\"min-width:100px\"><td/><td class=\"col2\" style=\"min-width:200px\">".$alarm_tt->{"setby"}." ".$alarm_tt->{"alarm"}." ".$alarm_tt->{"level"}."<br/>".join("",map {"<span>$_</span>&nbsp;"} (0..($alarmno-1))).
             "</td><td class=\"col3\">".$alarm_tt->{"setaction"};
     $ret .= "&nbsp; (".$alarm_tt->{"testaction"}.")"
              if( AttrVal($name,"testbutton",0) == 1);
@@ -1509,7 +1511,7 @@ sub Alarm_Html($){
            $_ = Alarm_htmlValue($_)
              foreach( @aval[1..3] );
            $row++;
-           $ret .= sprintf("<tr class=\"%s\" informId=\"$d\" name=\"actor\">", ($row&1)?"odd":"even");
+           $ret .= sprintf("<tr class=\"%s\" name=\"actor\">", ($row&1)?"odd":"even");
            $ret .= "<td width=\"120\" class=\"col1\"><a href=\"$FW_ME?detail=$d\">$d</a></td>\n";
            $ret .= "<td id=\"$d\" class=\"col2\">\n";
            for( my $k=0;$k<$alarmno;$k++ ){
