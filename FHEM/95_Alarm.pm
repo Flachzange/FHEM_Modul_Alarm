@@ -953,13 +953,10 @@ sub Alarm_CreateNotifiers($){
              Log3 $hash,1, "[Alarm $level] Settings $avl incomplete for alarmSensor $d";
              next;
            }
-           for( my $i=0;$i<4;$i++ ){
-             $aval[$i] =~ s/\\//g;
-             $aval[$i] =~ s/%7C/\|/g;
-           }
-           
-           #-- workaround: replace any space by \s
-           $aval[1] =~ s/\s/\\s/g;
+           #-- only the separator is escaped, keep other escapes such as \d
+           $aval[1] =~ s/%7C/|/g;
+           #-- workaround: replace any space, escaped or not, by \s
+           $aval[1] =~ s/\\?\s/\\s/g;
           
            if( (index($aval[0],"alarm".$level) != -1) && ($aval[1] ne "") && ($aval[3] eq "off")){
               $cmd .= '('.$aval[1].')|';
@@ -993,8 +990,8 @@ sub Alarm_CreateNotifiers($){
              }
              #-- only the separator is escaped, keep other escapes such as \d
              $aval[1] =~ s/\\\|/|/g;
-             #-- workaround: replace any space by \s
-             $aval[1] =~ s/\s/\\s/g;
+             #-- workaround: replace any space, escaped or not, by \s
+             $aval[1] =~ s/\\?\s/\\s/g;
              if( index($aval[0],"alarm".$level) != -1){
                if( ($aval[1] ne "") && ($aval[3] eq "on") ){
                  $cmd .= '('.$aval[1].')|';
