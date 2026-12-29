@@ -1574,6 +1574,8 @@ sub Alarm_Html($){
          (default: EN=english). For German output set <code>attr global language DE</code>.
          Any other value gives English output. A change applies to the next output, the menu entry follows after the alarm page has been opened.</li>
          <li>This module needs the JSON package.</li>
+         <li>Known issue: If FHEM is restarted while an alarm is active, the level is armed again afterwards, but the running alarm, its delayed actions and its AutoCancel end.
+         Actors that are already switched on stay on, and canceling or disarming the level does not switch them off. In this case, switch off the actors directly.</li>
          </ul>
         <h4>Set</h4>
         <ul>
@@ -1662,8 +1664,8 @@ sub Alarm_Html($){
                 <br />Cleared fields: "Set Parameters" in the web interface deletes a cleared action or message. A cleared time or condition gets its default:
                 delay and AutoCancel 0:00, start 0:00, end 23:59, condition 1 (always).
                 <br />Time formats: The web interface shows and stores <i>hh:mm:ss</i>, and 0:00 for no delay. Existing values with two parts keep their meaning
-                and are stored as <i>hh:mm:ss</i> when the parameters are set in the web interface. Older versions of this module misread
-                some of these values, therefore check <code>armdelay</code> and the actor delays before going back to an older version.<ul>
+                and are stored as <i>hh:mm:ss</i> when the parameters are set in the web interface. Older versions of this module do not
+                support all of these values, therefore check <code>armdelay</code> and the actor delays before going back to an older version.<ul>
                     <li><code>level&lt;level&gt;autocan</code>: time until a raised alarm is canceled automatically, e.g. <code>01:30:00</code> for 90 minutes.
                     0:00 = no automatic cancel. Two parts are read as <i>hh:mm</i>.
                     With an invalid value the alarm is raised without automatic cancel and an error is logged.</li>
@@ -1686,8 +1688,9 @@ sub Alarm_Html($){
 <ul>
 <a href="https://wiki.fhem.de/wiki/Modul_Alarm">Deutsche Dokumentation im Wiki</a> vorhanden, die englische Version gibt es hier: <a href="/fhem/docs/commandref.html#Alarm">Alarm</a> 
 <br/>Sprache: Das globale Attribut <code>language</code> bestimmt die Sprache der Ausgaben. Mit <code>attr global language DE</code> sind sie deutsch, sonst englisch. Eine Änderung gilt ab der nächsten Ausgabe, der Menüeintrag folgt nach dem Öffnen der Alarmseite.
+<br/>Bekannte Einschränkung: Wird FHEM während eines aktiven Alarms neu gestartet, ist der Level danach wieder scharf, der laufende Alarm, seine verzögerten Aktionen und sein AutoWiderruf enden aber. Bereits eingeschaltete Aktoren bleiben an und werden durch Widerrufen oder Unscharfschalten des Levels nicht ausgeschaltet. In diesem Fall die Aktoren direkt ausschalten.
 <br/>Geleerte Felder: "Parameter setzen" in der Weboberfläche löscht eine geleerte Aktion oder Nachricht. Eine geleerte Zeit oder Bedingung erhält ihren Vorgabewert: Verzögerung und AutoWiderruf 0:00, Start 0:00, Ende 23:59, Bedingung 1 (immer).
-<br/>Zeitformate: Die Weboberfläche zeigt und speichert <i>hh:mm:ss</i>, ohne Verzögerung 0:00. Vorhandene zweiteilige Werte behalten ihre Bedeutung und werden mit "Parameter setzen" als <i>hh:mm:ss</i> gespeichert. Ältere Modulversionen lesen einen Teil dieser Werte falsch, daher vor der Rückkehr zu einer älteren Version <code>armdelay</code> und die Aktorverzögerungen prüfen.<ul>
+<br/>Zeitformate: Die Weboberfläche zeigt und speichert <i>hh:mm:ss</i>, ohne Verzögerung 0:00. Vorhandene zweiteilige Werte behalten ihre Bedeutung und werden mit "Parameter setzen" als <i>hh:mm:ss</i> gespeichert. Ältere Modulversionen unterstützen nicht alle diese Werte, daher vor der Rückkehr zu einer älteren Version <code>armdelay</code> und die Aktorverzögerungen prüfen.<ul>
 <li><code>armdelay</code>: z.B. <code>00:01:30</code> für 90 Sekunden. Vorgabe: keine Verzögerung. Zwei Teile werden als <i>mm:ss</i> gelesen. Bei einem ungültigen Wert wird nicht scharfgeschaltet und ein Fehler geloggt.</li>
 <li><code>level&lt;level&gt;autocan</code>: Zeit bis zum automatischen Widerruf, z.B. <code>01:30:00</code> für 90 Minuten. 0:00 = kein automatischer Widerruf. Zwei Teile werden als <i>hh:mm</i> gelesen. Bei einem ungültigen Wert wird der Alarm ohne automatischen Widerruf ausgelöst und ein Fehler geloggt.</li>
 <li>Verzögerung eines Aktors (letzter Teil von <code>alarmSettings</code>): z.B. <code>00:01:30</code> für 90 Sekunden. Zwei Teile werden als <i>mm:ss</i> gelesen, eine reine Zahl als Sekunden. Ein Aktor mit ungültiger Verzögerung wird ignoriert und ein Fehler geloggt. Eine geänderte Verzögerung wirkt erst nach "Parameter setzen" in der Weboberfläche.</li>
