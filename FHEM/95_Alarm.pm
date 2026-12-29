@@ -670,7 +670,7 @@ sub Alarm_Exec($$$$$){
               $sta[$i] =~ s/%7C/|/g;
             }
             if( $sta[2] ){
-              $mga = $sta[2]." ".AttrVal($name, "level".$level."msg", 0);
+              $mga = join(" ",grep { $_ ne "" } $sta[2],AttrVal($name, "level".$level."msg", ""));
               #-- replace some parts
               my @evtpart = split(" ",$evt);
               $mga =~ s/\$NAME/$dev/g;
@@ -808,11 +808,11 @@ sub Alarm_Arm($$$$$){
    if( ($act eq "arm") && ( $xac ne "armed")  ){
       my $xdl     = AttrVal($name, "armdelay", "0:00");
       my $delaysec = Alarm_parseDuration($xdl,"mm:ss");
-      my $cmdwait = AttrVal($name, "armwait", 0);
+      my $cmdwait = AttrVal($name, "armwait", "");
       
       #-- immediate arming
       if( ($evt eq "delay") || (defined($delaysec) && $delaysec == 0) ){
-         my $cmdact  = AttrVal($name, "armact", 0);
+         my $cmdact  = AttrVal($name, "armact", "");
          #-- update state display
          $hash->{DATA}{"armstate"}{"level".$level} = "armed";
          Alarm_UpdateLevel($hash, $level, "armed");
@@ -1437,7 +1437,7 @@ sub Alarm_Html($){
         if( $oval eq "1");
       $oval = Alarm_showDuration($oval,Alarm_parseDuration($oval,"hh:mm"))
         if( $oval ne "" );
-      my $mval = AttrVal($name, "level".$k."msg", "--");
+      my $mval = AttrVal($name, "level".$k."msg", "");
       $mval = ""
         if( $mval eq "1");
 
@@ -1642,6 +1642,8 @@ sub Alarm_Html($){
                 interface to avoid confusion: <code>level&lt;level&gt;cond, level&lt;level&gt;start, level&lt;level&gt;end, level&lt;level&gt;autocan,
                     level&lt;level&gt;msg, level&lt;level&gt;onact,
                     level&lt;level&gt;offact</code>
+                <br />Cleared fields: "Set Parameters" in the web interface deletes a cleared action or message. A cleared time or condition gets its default:
+                delay and AutoCancel 0:00, start 0:00, end 23:59, condition 1 (always).
                 <br />Time formats: The web interface shows and stores <i>hh:mm:ss</i>, and 0:00 for no delay. Existing values with two parts keep their meaning
                 and are stored as <i>hh:mm:ss</i> when the parameters are set in the web interface. Older versions of this module misread
                 some of these values, therefore check <code>armdelay</code> and the actor delays before going back to an older version.<ul>
@@ -1666,6 +1668,7 @@ sub Alarm_Html($){
 <h3>Alarm</h3>
 <ul>
 <a href="https://wiki.fhem.de/wiki/Modul_Alarm">Deutsche Dokumentation im Wiki</a> vorhanden, die englische Version gibt es hier: <a href="/fhem/docs/commandref.html#Alarm">Alarm</a> 
+<br/>Geleerte Felder: "Parameter setzen" in der Weboberfläche löscht eine geleerte Aktion oder Nachricht. Eine geleerte Zeit oder Bedingung erhält ihren Vorgabewert: Verzögerung und AutoWiderruf 0:00, Start 0:00, Ende 23:59, Bedingung 1 (immer).
 <br/>Zeitformate: Die Weboberfläche zeigt und speichert <i>hh:mm:ss</i>, ohne Verzögerung 0:00. Vorhandene zweiteilige Werte behalten ihre Bedeutung und werden mit "Parameter setzen" als <i>hh:mm:ss</i> gespeichert. Ältere Modulversionen lesen einen Teil dieser Werte falsch, daher vor der Rückkehr zu einer älteren Version <code>armdelay</code> und die Aktorverzögerungen prüfen.<ul>
 <li><code>armdelay</code>: z.B. <code>00:01:30</code> für 90 Sekunden. Vorgabe: keine Verzögerung. Zwei Teile werden als <i>mm:ss</i> gelesen. Bei einem ungültigen Wert wird nicht scharfgeschaltet und ein Fehler geloggt.</li>
 <li><code>level&lt;level&gt;autocan</code>: Zeit bis zum automatischen Widerruf, z.B. <code>01:30:00</code> für 90 Minuten. 0:00 = kein automatischer Widerruf. Zwei Teile werden als <i>hh:mm</i> gelesen. Bei einem ungültigen Wert wird der Alarm ohne automatischen Widerruf ausgelöst und ein Fehler geloggt.</li>
