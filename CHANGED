@@ -16,8 +16,8 @@
              add the second exclusion from the README. Reload open alarm pages.
  - bugfix:   "Set Parameters" keeps " % + & # and escaped pipes (enter damaged
              values again) and no longer uses outdated actor commands
- - bugfix:   cleared fields: action and message are deleted, times and condition
-             get their default (0:00, 23:59, always)
+ - bugfix:   cleared fields are saved (times and condition get their default)
+ - bugfix:   alarm page: events no longer replace rows. Green tick when saved
  - bugfix:   armdelay 12:30 and 00:01:30 wait fully, not set or 0 arms at once
  - change:   invalid times are logged. armdelay: level is not armed, actor:
              actor is ignored, autocan: alarm without automatic cancel

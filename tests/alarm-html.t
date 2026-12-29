@@ -57,11 +57,14 @@ for my $name (sort keys %field) {
     is(shown($value//''),$special,"$name is shown unchanged");
 }
 for my $d (sort keys %settings) {
-    my ($row)=$html=~/<tr[^>]* informId="$d"[^>]*>(.*?)<\/tr>/s;
+    my ($row)=$html=~/<tr[^>]*>(?:(?!<tr).)*?<td id="$d"(.*?)<\/tr>/s;
     my @value=map {shown($_)} $row=~/<input type="text"[^>]*? value="([^"]*)"\/>/g;
     my @want=@{$settings{$d}}[1..($d eq 'Sensor' ? 2 : 3)];
     is_deeply(\@value,\@want,"$d is shown unchanged");
 }
+# FHEMWEB replaces the content of elements with the informId of a device by its state
+unlike($html,qr/ informId="$_"/,"$_ row is not replaced by the device state")
+    foreach( sort keys %settings );
 like($html,qr/<option value="disarm" selected="selected">/,'sensor type follows an escaped pipe');
 ok(!(grep {/Settings incomplete/} @log),'escaped pipes do not make settings incomplete');
 
