@@ -157,4 +157,26 @@ for my $case ([['1:30','1:30','1:30'],['00:01:30','01:30:00','00:01:30']],
     is_deeply(\@shown,$out,'page shows '.join(' ',@$out));
     is_deeply([page(@shown)],$out,'saving and opening again keeps '.join(' ',@$out));
 }
+# escaped pipes in sensor settings, for all four sensor types (#7)
+sub notifiers {
+    my %sensor=(Off=>'alarm0,|Off:on||off',@_);
+    setup('disarmed');
+    $defs{$_}={NAME=>$_,TYPE=>'dummy'} for keys %sensor;
+    $attr{$_}={alarmDevice=>'Sensor',alarmSettings=>$sensor{$_}} for keys %sensor;
+    Alarm_CreateNotifiers('AlarmTest');
+    return {map {/^alarm(\d\.\w+)\.N notify (\S+) / ? ($1=>$2) : ("invalid: $_"=>1)} @defined};
+}
+is_deeply(notifiers(Off=>'alarm0,|Off:(x\|y)|a\|b|off',On=>'alarm0,|On:(x\|y)|a\|b|on',
+                    Arm=>'alarm0,|Arm:(x\|y)|a\|b|arm',Disarm=>'alarm0,|Disarm:(x\|y)|a\|b|disarm'),
+          {'0.off'=>'(Off:(x|y))','0.on'=>'(On:(x|y))','0.arm'=>'(Arm:(x|y))','0.disarm'=>'(Disarm:(x|y))'},
+          'escaped pipes work for all sensor types');
+ok(!(grep {/incomplete/} @log),'escaped pipes do not make settings incomplete');
+is_deeply(notifiers(On=>'alarm0,|On:v\d+\.x|Text|on',On2=>'alarm0,|On2:y|Text|on'),
+          {'0.off'=>'(Off:on)','0.on'=>'(On:v\d+\.x)|(On2:y)'},'other escapes of raising sensors stay unchanged');
+is_deeply(notifiers(On=>'alarm0,|On:(temp a\|temp b)|Text|on',On2=>'alarm0,|On2:y|Text|on'),
+          {'0.off'=>'(Off:on)','0.on'=>'(On:(temp\sa|temp\sb))|(On2:y)'},'spaces do not break the notify of the level');
+is_deeply(notifiers(On=>'alarm0,|On:(x|y)|Text|on',On2=>'alarm0,|On2:y|Text|on'),
+          {'0.off'=>'(Off:on)','0.on'=>'(On2:y)'},'a sensor with an unescaped pipe is still ignored');
+ok((grep {/incomplete for alarmSensor On$/} @log),'and logged');
+
 done_testing();

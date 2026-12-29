@@ -986,11 +986,15 @@ sub Alarm_CreateNotifiers($){
            next if(IsIgnored($d));
            if( AttrVal($d, "alarmDevice","") eq "Sensor" ) {
              my $avl = AttrVal($d, "alarmSettings","");
-             my @aval = split('\|',$avl);
+             my @aval = split(/(?<!\\)\|/,$avl);
              if( int(@aval) != 4){
                Log3 $hash, 1, "[Alarm $level] Settings $avl incomplete for alarmSensor $d";
                next;
              }
+             #-- only the separator is escaped, keep other escapes such as \d
+             $aval[1] =~ s/\\\|/|/g;
+             #-- workaround: replace any space by \s
+             $aval[1] =~ s/\s/\\s/g;
              if( index($aval[0],"alarm".$level) != -1){
                if( ($aval[1] ne "") && ($aval[3] eq "on") ){
                  $cmd .= '('.$aval[1].')|';
