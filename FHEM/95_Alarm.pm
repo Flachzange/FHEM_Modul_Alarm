@@ -4,7 +4,8 @@
 #
 # FHEM module to set up a house alarm system with 8 different alarm levels
 #
-# Prof. Dr. Peter A. Henning
+# Original author: Prof. Dr. Peter A. Henning (pah)
+# Maintainer: Flachzange
 #
 # $Id$
 #

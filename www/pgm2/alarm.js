@@ -3,7 +3,8 @@
 // Version 5.01
 // See 95_Alarm for licensing
 //########################################################################################
-//# Prof. Dr. Peter A. Henning
+//# Original author: Prof. Dr. Peter A. Henning (pah)
+//# Maintainer: Flachzange
 
 //------------------------------------------------------------------------------------------------------
 // Determine csrfToken
