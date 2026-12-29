@@ -230,47 +230,60 @@ function alarm_set(name, button) {
     }
     var url = document.location.protocol + "//" + document.location.host + location;
     
-    // the green tick next to the button is shown only if FHEM reported no error
+    // the green tick stays until the next input and is shown only if FHEM reported no error
+    var tick = button ? button.nextElementSibling : { style: {} };
+    var edited = false;
+    document.addEventListener('input', function () {
+        edited = true;
+        tick.style.visibility = 'hidden';
+    }, { once: true });
     function setButton(busy, ok) {
         if (button) {
             button.disabled = busy;
-            var tick = button.nextElementSibling;
-            tick.style.visibility = ok ? 'visible' : 'hidden';
-            if (ok) {
-                setTimeout(function () { tick.style.visibility = 'hidden'; }, 5000);
-            }
         }
+        tick.style.visibility = ok && !edited ? 'visible' : 'hidden';
     }
     setButton(true, false);
 
-    // create the notifiers only after FHEM has answered all other requests
     var open = 0;
     var timer;
     var warned = false;
     var failed = false;
-    function save(cmd) {
+    // every change triggers events in FHEM: send only values that differ from the stored ones
+    // alarmstored is missing if the page comes from an older 95_Alarm.pm
+    function save(dev, attr, val) {
+        var stored = typeof alarmstored == 'undefined' ? null : alarmstored[dev] || (alarmstored[dev] = {});
+        if (stored && (stored[attr] || '') === val) {
+            return;
+        }
         open++;
-        FW_cmd(cmd, function (ret) {
+        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + dev + '=' + (val ? 'attr' : 'deleteattr') + '%20' + dev + '%20' + attr + (val ? '%20' + encodeURIComponent(val) : ''), function (ret) {
             clearTimeout(timer);
             if (ret.trim()) {
                 failed = true;
                 FW_errmsg(ret, 5000);
+            } else if (stored) {
+                stored[attr] = val;
             }
             if (--open > 0) {
                 timer = setTimeout(notSaved, 10000);
                 return;
             }
-            timer = setTimeout(notSaved, 10000);
-            FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + ' ={main::Alarm_CreateNotifiers("' + name + '")}', function (ret) {
-                clearTimeout(timer);
-                var created = ret.trim() == 'Created alarm notifiers';
-                if (!created) {
-                    FW_errmsg(ret, 5000);
-                } else if (warned) {
-                    FW_errmsg("");
-                }
-                setButton(false, created && !failed);
-            });
+            createNotifiers();
+        });
+    }
+    // only after FHEM has answered all other requests
+    function createNotifiers() {
+        timer = setTimeout(notSaved, 10000);
+        FW_cmd(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + ' ={main::Alarm_CreateNotifiers("' + name + '")}', function (ret) {
+            clearTimeout(timer);
+            var created = ret.trim() == 'Created alarm notifiers';
+            if (!created) {
+                FW_errmsg(ret, 5000);
+            } else if (warned) {
+                FW_errmsg("");
+            }
+            setButton(false, created && !failed);
         });
     }
     function notSaved() {
@@ -284,9 +297,9 @@ function alarm_set(name, button) {
     function saveField(attr, id, preset) {
         var val = document.getElementById(id).value;
         if (!val.trim()) {
-            val = preset;
+            val = preset || '';
         }
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=' + (val ? 'attr' : 'deleteattr') + '%20' + name + '%20' + attr + (val ? '%20' + encodeURIComponent(val) : ''));
+        save(name, attr, val);
     }
 
     // saving arm data
@@ -327,10 +340,10 @@ function alarm_set(name, button) {
                 val += "alarm" + i + ",";
             }
         }
-        val += "|" + encodeURIComponent(sarr[k].children[2].children[0].value);
-        val += "|" + encodeURIComponent(sarr[k].children[3].children[0].value);
+        val += "|" + sarr[k].children[2].children[0].value;
+        val += "|" + sarr[k].children[3].children[0].value;
         val += "|" + sarr[k].children[4].children[0].options[sarr[k].children[4].children[0].selectedIndex].value;
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + nam + '=attr%20' + nam + '%20alarmSettings%20' + val);
+        save(nam, 'alarmSettings', val);
     }
     // acquiring data for each actor
     var aarr = document.getElementsByName('actor');
@@ -347,9 +360,13 @@ function alarm_set(name, button) {
                 val += "alarm" + i + ",";
             }
         }
-        val += "|" + encodeURIComponent(aarr[k].children[2].children[0].value);
-        val += "|" + encodeURIComponent(aarr[k].children[3].children[0].value);
-        val += "|" + encodeURIComponent(aarr[k].children[4].children[0].value);
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + nam + '=attr%20' + nam + '%20alarmSettings%20' + val);
+        val += "|" + aarr[k].children[2].children[0].value;
+        val += "|" + aarr[k].children[3].children[0].value;
+        val += "|" + aarr[k].children[4].children[0].value;
+        save(nam, 'alarmSettings', val);
+    }
+    if (open == 0) {
+        clearTimeout(timer);
+        createNotifiers();
     }
 }

@@ -903,17 +903,10 @@ sub Alarm_CreateNotifiers($){
      return "State locked, cannot create new notifiers";
   }
   
+  #-- definitions of the notifiers needed, all others are deleted at the end
+  my %notifier;
+
   for( my $level=0;$level<$alarmno;$level++ ){
-  
-     #-- delete old defs in any case
-     fhem('delete alarm'.$level.'.on.N' )
-        if( defined $defs{'alarm'.$level.'.on.N'});
-     fhem('delete alarm'.$level.'.off.N' )
-        if( defined $defs{'alarm'.$level.'.off.N'});
-     fhem('delete alarm'.$level.'.arm.N' )
-        if( defined $defs{'alarm'.$level.'.arm.N'});
-     fhem('delete alarm'.$level.'.disarm.N' )
-        if( defined $defs{'alarm'.$level.'.disarm.N'});
   
      my $start = AttrVal($name, "level".$level."start", 0);
      my @st;
@@ -941,7 +934,7 @@ sub Alarm_CreateNotifiers($){
     
      #-- now set up the command for cancel alarm, and contained in this loop all other notifiers as well
      my $cmd = '';
-     foreach my $d (keys %defs ) {
+     foreach my $d (sort keys %defs ) {
         next if(IsIgnored($d));
         if( AttrVal($d, "alarmDevice","") eq "Sensor" ) {   
            my $avl = AttrVal($d, "alarmSettings","");
@@ -966,11 +959,8 @@ sub Alarm_CreateNotifiers($){
         Log3 $hash,1,"[Alarm $level] No \"Cancel\" device defined, level will be ignored";
      } else {
         $cmd  =  substr($cmd,0,length($cmd)-1);
-        $cmd  = 'alarm'.$level.'.off.N notify '.$cmd;
         $cmd .= ' {main::Alarm_Exec("'.$name.'",'.$level.',"$NAME","$EVENT","off")}';
-        CommandDefine(undef,$cmd);
-        CommandAttr (undef,'alarm'.$level.'.off.N room '.$alarmpublicroom); 
-        CommandAttr (undef,'alarm'.$level.'.off.N group alarmNotifier'); 
+        $notifier{'alarm'.$level.'.off.N'} = $cmd;
         Log3 $hash,3,"[Alarm $level] Created cancel notifier";    
      
         #-- now set up the command for raising alarm - only if cancel exists
@@ -1006,16 +996,13 @@ sub Alarm_CreateNotifiers($){
         }
         #-- raise notifier
         if( $cmd eq '' ){
-           CommandAttr(undef,$name.' level'.$level.'onact 1');
-           CommandAttr(undef,$name.' level'.$level.'offact 1');
+           Alarm_setAttr($name,'level'.$level.'onact','1');
+           Alarm_setAttr($name,'level'.$level.'offact','1');
            Log3 $hash,1,"[Alarm $level] No \"Raise\" device defined";
         } else {   
            $cmd  = substr($cmd,0,length($cmd)-1);
-           $cmd  = 'alarm'.$level.'.on.N notify '.$cmd;
            $cmd .= ' {main::Alarm_Exec("'.$name.'",'.$level.',"$NAME","$EVENT","on")}';
-           CommandDefine(undef,$cmd);
-           CommandAttr (undef,'alarm'.$level.'.on.N room '.$alarmpublicroom); 
-           CommandAttr (undef,'alarm'.$level.'.on.N group alarmNotifier'); 
+           $notifier{'alarm'.$level.'.on.N'} = $cmd;
            Log3 $hash,3,"[Alarm $level] Created raise notifier";
            
            #-- now set up the list of actors
@@ -1065,38 +1052,70 @@ sub Alarm_CreateNotifiers($){
            }
 
            if( $cmd ne '' ){
-              CommandAttr(undef,$name.' level'.$level.'onact '.$cmd);
-              CommandAttr(undef,$name.' level'.$level.'offact '.$cmd2);
+              Alarm_setAttr($name,'level'.$level.'onact',$cmd);
+              Alarm_setAttr($name,'level'.$level.'offact',$cmd2);
               Log3 $hash,5,"[Alarm $level] Added on/off actors to $name";
            } else {
-              CommandAttr(undef,$name.' level'.$level.'onact 1');
-              CommandAttr(undef,$name.' level'.$level.'offact 1');
+              Alarm_setAttr($name,'level'.$level.'onact','1');
+              Alarm_setAttr($name,'level'.$level.'offact','1');
               Log3 $hash,5,"[Alarm $level] Adding on/off actors not possible";
            }
            #-- arm notifier - optional, but only in case the alarm may be raised
            if( $cmdarm ne '' ){
               $cmdarm  = substr($cmdarm,0,length($cmdarm)-1);
-              $cmdarm  = 'alarm'.$level.'.arm.N notify '.$cmdarm;
               $cmdarm .= ' {main::Alarm_Arm("'.$name.'",'.$level.',"$NAME","$EVENT","arm")}';
-              CommandDefine(undef,$cmdarm);
-              CommandAttr (undef,'alarm'.$level.'.arm.N room '.$alarmpublicroom); 
-              CommandAttr (undef,'alarm'.$level.'.arm.N group alarmNotifier'); 
+              $notifier{'alarm'.$level.'.arm.N'} = $cmdarm;
               Log3 $hash,3,"[Alarm $level] Created arm notifier";
            }
            #-- disarm notifier - optional, but only in case the alarm may be raised
            if( $cmddisarm ne '' ){
               $cmddisarm  = substr($cmddisarm,0,length($cmddisarm)-1);
-              $cmddisarm  = 'alarm'.$level.'.disarm.N notify '.$cmddisarm;
               $cmddisarm .= ' {main::Alarm_Arm("'.$name.'",'.$level.',"$NAME","$EVENT","disarm")}';
-              CommandDefine(undef,$cmddisarm);
-              CommandAttr (undef,'alarm'.$level.'.disarm.N room '.$alarmpublicroom); 
-              CommandAttr (undef,'alarm'.$level.'.disarm.N group alarmNotifier'); 
+              $notifier{'alarm'.$level.'.disarm.N'} = $cmddisarm;
               Log3 $hash,3,"[Alarm $level] Created disarm notifier";
            }
         }
      }
   }
+  for( my $level=0;$level<$alarmno;$level++ ){
+     foreach my $type ('on','off','arm','disarm') {
+        my $dn = 'alarm'.$level.'.'.$type.'.N';
+        Alarm_setNotifier($dn,$notifier{$dn});
+     }
+  }
   return "Created alarm notifiers";
+}
+
+#########################################################################################
+#
+# Alarm_setNotifier, Alarm_setAttr - Change a notifier or an attribute only if necessary,
+#                                    because every change triggers a global event
+#
+# Parameter dn = name of the notifier, def = its definition, undef = no notifier
+#           name = name of the Alarm definition, attr = attribute, val = value
+#
+#########################################################################################
+
+sub Alarm_setNotifier($$){
+  my ($dn,$def) = @_;
+
+  if( defined $defs{$dn} ){
+     #-- a disabled notifier is created again
+     return if( defined($def) && ($defs{$dn}{DEF} // '') eq $def && !IsDisabled($dn) );
+     CommandDelete(undef,$dn);
+  }
+  return if( !defined($def) );
+  CommandDefine(undef,$dn.' notify '.$def);
+  CommandAttr(undef,$dn.' room '.$alarmpublicroom);
+  CommandAttr(undef,$dn.' group alarmNotifier');
+}
+
+sub Alarm_setAttr($$$){
+  my ($name,$attr,$val) = @_;
+
+  my $old = AttrVal($name,$attr,undef);
+  CommandAttr(undef,$name.' '.$attr.' '.$val)
+    if( !defined($old) || $old ne $val );
 }
 
 #########################################################################################
@@ -1324,6 +1343,17 @@ sub Alarm_Html($){
     my $iconmap = AttrVal($name,"iconmap","");
     $ret .= "var iconmap  = '".$iconmap."';\n";
     
+    #-- stored values, alarm.js saves only the values that differ
+    my %stored;
+    foreach my $d (grep { $_ eq $name || AttrVal($_,"alarmDevice","") =~ /^(Sensor|Actor)$/ } keys %defs) {
+      foreach my $a (grep { $d eq $name || $_ eq "alarmSettings" } keys %{$attr{$d}}) {
+        $stored{$d}{$a} = "".$attr{$d}{$a};
+      }
+    }
+    my $stored = toJSON(\%stored);
+    $stored =~ s/</\\u003c/g;
+    $ret .= "var alarmstored = ".$stored.";\n";
+
     #-- initial state of system
     my ($s,$ad,$aa,$al,$at,$detailstate);
     $ad = 1;
