@@ -18,17 +18,30 @@ Enter all commands one at a time in the FHEM command line. `update` runs in the 
 
 **Before you start**, back up your configuration (`fhem.cfg`, or your configDB). Returning replaces only these two files, not the configuration.
 
+Check for older exclusions:
+
+```text
+{ AttrVal("global", "exclude_from_update", "") }
+```
+
+An entry without a source, such as `95_Alarm.pm` or `FHEM/95_Alarm.pm`, also blocks the test version: `update` then reports `skipping FHEM/95_Alarm.pm, matches exclude_from_update`. Edit the attribute on the detail page of `global` and remove such entries for both files. Keep all other entries.
+
 Set up:
 
 ```text
 attr -a global exclude_from_update fhem.de.*:FHEM/95_Alarm.pm
 attr -a global exclude_from_update fhem.de.*:www/pgm2/alarm.js
 update add https://raw.githubusercontent.com/Flachzange/FHEM_Modul_Alarm/testing/controls_alarm.txt
+save
 update force alarm
 shutdown restart
 ```
 
-Reload an alarm page that was open during the update. If you set up the test version before `alarm.js` was included, enter the second exclusion and `update force alarm`.
+Without `save`, the exclusions are lost at the restart, and a later `update` can replace the test version with the official one.
+
+The log must show `UPD FHEM/95_Alarm.pm` and `UPD www/pgm2/alarm.js`. If a file was skipped, remove the blocking entry, enter `save` and repeat `update force alarm`. A normal `update` may not be enough, because FHEM has already recorded the skipped file as current.
+
+Reload an alarm page that was open during the update. If you set up the test version before `alarm.js` was included, enter the second exclusion, `save` and `update force alarm`.
 
 The exclusions are required. Without them, every `update` first installs the official files and then the test version again. `attr -a` keeps existing exclusions. Afterwards a normal `update` also fetches new test versions. Whenever there is a new one, `update` and `update check` list all changes compared to the official version, taken from [CHANGED](CHANGED).
 
@@ -44,6 +57,7 @@ Return to the official version:
 update delete https://raw.githubusercontent.com/Flachzange/FHEM_Modul_Alarm/testing/controls_alarm.txt
 attr -r global exclude_from_update fhem.de.*:FHEM/95_Alarm.pm
 attr -r global exclude_from_update fhem.de.*:www/pgm2/alarm.js
+save
 update 95_Alarm.pm fhem
 update www/pgm2/alarm.js fhem
 shutdown restart
