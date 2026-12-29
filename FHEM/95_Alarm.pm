@@ -155,11 +155,39 @@ my %alarm_transtable_EN = (
     "guarded"           =>  "Überwacht"
     );
     
-my $alarm_tt;
+my %alarm_transtable = (
+    "EN"                =>  \%alarm_transtable_EN,
+    "DE"                =>  \%alarm_transtable_DE
+    );
+
+my $alarm_tt;    # active translation, set by Alarm_SetLanguage
+my $alarm_lang;  # language of the active translation
 
 #########################################################################################
 #
-# Alarm_Initialize 
+# Alarm_SetLanguage - Follow the global attribute language, to be called before any use
+#                     of $alarm_tt. Falls back to English for unknown languages and for
+#                     missing keys. Returns the active translation
+#
+#########################################################################################
+
+sub Alarm_SetLanguage() {
+  my $lang = AttrVal("global","language","EN");
+  $lang = "EN" if( !exists($alarm_transtable{$lang}) );
+
+  if( !defined($alarm_tt) || ($lang ne $alarm_lang) ){
+    $alarm_tt      = { %alarm_transtable_EN, %{$alarm_transtable{$lang}} };
+    $alarm_lang    = $lang;
+    $alarmlinkname = $alarm_tt->{"alarms"};
+    #-- FHEMWEB reads the menu entry from here
+    $data{FWEXT}{Alarmx}{NAME} = $alarmlinkname if( defined($data{FWEXT}{Alarmx}) );
+  }
+  return $alarm_tt;
+}
+
+#########################################################################################
+#
+# Alarm_Initialize
 # 
 # Parameter hash = hash of device addressed 
 #
@@ -172,7 +200,6 @@ sub Alarm_Initialize ($) {
   $hash->{SetFn}   	   = "Alarm_Set";  
   $hash->{GetFn}       = "Alarm_Get";
   $hash->{UndefFn}     = "Alarm_Undef";   
-  #$hash->{AttrFn}      = "Alarm_Attr";
   my $attst            = "lockstate:locked,unlocked testbutton:0,1 statedisplay:simple,color,table,none noicons iconmap disarmcolor ".
                          "armwaitcolor armcolor alarmcolor armdelay armwait armact disarmact cancelact";
   for( my $level=0;$level<$alarmno;$level++ ){
@@ -180,16 +207,7 @@ sub Alarm_Initialize ($) {
   }
   $hash->{AttrList}    = $attst;
   
-  if( !defined($alarm_tt) ){
-    #-- in any attribute redefinition readjust language
-    my $lang = AttrVal("global","language","EN");
-    if( $lang eq "DE"){
-      $alarm_tt = \%alarm_transtable_DE;
-    }else{
-      $alarm_tt = \%alarm_transtable_EN;
-    }
-  }
-  $alarmlinkname = $alarm_tt->{"alarms"};
+  Alarm_SetLanguage();
   
   $data{FWEXT}{Alarmx}{LINK} = "?room=".$alarmhiddenroom;
   $data{FWEXT}{Alarmx}{NAME} = $alarmlinkname;	
@@ -215,13 +233,7 @@ sub Alarm_Define ($$) {
   my $name = $hash->{NAME}; 
   $hash->{VERSION} = $alarmversion;
   
-  #-- readjust language
-  my $lang = AttrVal("global","language","EN");
-  if( $lang eq "DE"){
-    $alarm_tt = \%alarm_transtable_DE;
-  }else{
-    $alarm_tt = \%alarm_transtable_EN;
-  }
+  Alarm_SetLanguage();
   
   readingsSingleUpdate( $hash, "state", "Initialized", 1 ); 
  
@@ -276,29 +288,6 @@ sub Alarm_Undef ($$) {
   }
   
   return undef;
-}
-
-#########################################################################################
-#
-# Alarm_Attr - Implements Attr function
-# 
-# Parameter hash = hash of device addressed, ???
-#
-#########################################################################################
-
-sub Alarm_Attr($$$) {
-  my ($cmd, $name, $attrName, $attrVal) = @_;
-  
-  my $hash = $defs{"$name"};
-  
-  #-- in any attribute redefinition readjust language
-  my $lang = AttrVal("global","language","EN");
-  if( $lang eq "DE"){
-    $alarm_tt = \%alarm_transtable_DE;
-  }else{
-    $alarm_tt = \%alarm_transtable_EN;
-  }
-  return;  
 }
 
 #########################################################################################
@@ -690,6 +679,7 @@ sub Alarm_Exec($$$$$){
                 Log3 $hash,1,"[Alarm $level] Raised without automatic cancel due to wrong time spec ".($dur // "")." for level".$level."autocan";
               }elsif( $delaysec > 0 ){
                 my $sleepid = "alarm".$level.".autocancel";
+                Alarm_SetLanguage();
                 fhem("sleep ".$delaysec." ".$sleepid." quiet;{Alarm_Exec('$name',$level,'".$alarm_tt->{"autocan"}."','dummy','off')}");
               }
               
@@ -752,6 +742,7 @@ sub Alarm_Exec($$$$$){
             readingsBeginUpdate($hash);
             readingsBulkUpdate($hash, "level".$level, "armed");
             readingsBulkUpdate($hash, "short", "", 0);
+            Alarm_SetLanguage();
             $mga = Alarm_getstate($hash)." ".$alarm_tt->{"canceled"}." ".$dev;
             readingsBulkUpdate($hash, "state", $mga);
             readingsEndUpdate($hash, 1);
@@ -1312,15 +1303,7 @@ sub Alarm_Html($){
     my $hash = $defs{$name};
     my $id = $defs{$name}{NR};
     
-    if( !defined($alarm_tt) ){
-      #-- readjust language
-      my $lang = AttrVal("global","language","EN");
-      if( $lang eq "DE"){
-        $alarm_tt = \%alarm_transtable_DE;
-      }else{
-        $alarm_tt = \%alarm_transtable_EN;
-      }
-    }
+    Alarm_SetLanguage();
     
     #-- update state display
     readingsSingleUpdate( $hash, "state", Alarm_getstate($hash)." ".$hash->{READINGS}{"short"}{VAL}, 1 );
@@ -1587,7 +1570,8 @@ sub Alarm_Html($){
         <a name="Alarmset"></a>
         Notes: <ul>
         <li>This module uses the global attribute <code>language</code> to determine its output data<br/>
-         (default: EN=english). For German output set <code>attr global language DE</code>.</li>
+         (default: EN=english). For German output set <code>attr global language DE</code>.
+         Any other value gives English output. A change applies to the next output, the menu entry follows after the alarm page has been opened.</li>
          <li>This module needs the JSON package.</li>
          </ul>
         <h4>Set</h4>
@@ -1700,6 +1684,7 @@ sub Alarm_Html($){
 <h3>Alarm</h3>
 <ul>
 <a href="https://wiki.fhem.de/wiki/Modul_Alarm">Deutsche Dokumentation im Wiki</a> vorhanden, die englische Version gibt es hier: <a href="/fhem/docs/commandref.html#Alarm">Alarm</a> 
+<br/>Sprache: Das globale Attribut <code>language</code> bestimmt die Sprache der Ausgaben. Mit <code>attr global language DE</code> sind sie deutsch, sonst englisch. Eine Änderung gilt ab der nächsten Ausgabe, der Menüeintrag folgt nach dem Öffnen der Alarmseite.
 <br/>Geleerte Felder: "Parameter setzen" in der Weboberfläche löscht eine geleerte Aktion oder Nachricht. Eine geleerte Zeit oder Bedingung erhält ihren Vorgabewert: Verzögerung und AutoWiderruf 0:00, Start 0:00, Ende 23:59, Bedingung 1 (immer).
 <br/>Zeitformate: Die Weboberfläche zeigt und speichert <i>hh:mm:ss</i>, ohne Verzögerung 0:00. Vorhandene zweiteilige Werte behalten ihre Bedeutung und werden mit "Parameter setzen" als <i>hh:mm:ss</i> gespeichert. Ältere Modulversionen lesen einen Teil dieser Werte falsch, daher vor der Rückkehr zu einer älteren Version <code>armdelay</code> und die Aktorverzögerungen prüfen.<ul>
 <li><code>armdelay</code>: z.B. <code>00:01:30</code> für 90 Sekunden. Vorgabe: keine Verzögerung. Zwei Teile werden als <i>mm:ss</i> gelesen. Bei einem ungültigen Wert wird nicht scharfgeschaltet und ein Fehler geloggt.</li>

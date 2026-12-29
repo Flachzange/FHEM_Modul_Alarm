@@ -17,7 +17,7 @@
              values again) and no longer uses outdated actor commands
  - bugfix:   cleared fields are saved (times and condition get their default)
  - bugfix:   alarm page: events no longer replace rows. Green tick when saved
- - change:   "Set Parameters" is faster, it only writes what has changed
+ - change:   "Set Parameters" is faster. The page follows a changed language
  - bugfix:   armdelay 12:30 and 00:01:30 wait fully, not set or 0 arms at once
  - change:   invalid times are logged. armdelay: level is not armed, actor:
              actor is ignored, autocan: alarm without automatic cancel
