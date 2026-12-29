@@ -178,5 +178,14 @@ is_deeply(notifiers(On=>'alarm0,|On:(temp a\|temp b)|Text|on',On2=>'alarm0,|On2:
 is_deeply(notifiers(On=>'alarm0,|On:(x|y)|Text|on',On2=>'alarm0,|On2:y|Text|on'),
           {'0.off'=>'(Off:on)','0.on'=>'(On2:y)'},'a sensor with an unescaped pipe is still ignored');
 ok((grep {/incomplete for alarmSensor On$/} @log),'and logged');
+# escapes of canceling sensors, same regexp as for raising sensors (#11)
+for my $case (['v\d+','v\d+'],['v1\.5','v1\.5'],['\(a\)','\(a\)'],['(a\|b\d)','(a|b\d)'],
+              ['a b','a\sb'],['a\ b','a\sb'],['a\sb','a\sb'],
+              ['(x\|y)','(x|y)'],['v.*:[a-f]{3}','v.*:[a-f]{3}']) {
+    my ($stored,$regexp)=@$case;
+    is_deeply(notifiers(Off=>"alarm0,|S:$stored|a\\|b|off",On=>"alarm0,|S:$stored|a\\|b|on"),
+              {'0.off'=>"(S:$regexp)",'0.on'=>"(S:$regexp)"},"regexp $stored cancels and raises");
+}
+is_deeply(notifiers(Off=>'alarm0,|S:a%7Cb||off'),{'0.off'=>'(S:a|b)'},'%7C of a canceling sensor is still a pipe');
 
 done_testing();
