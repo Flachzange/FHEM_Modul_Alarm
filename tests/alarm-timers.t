@@ -188,4 +188,20 @@ for my $case (['v\d+','v\d+'],['v1\.5','v1\.5'],['\(a\)','\(a\)'],['(a\|b\d)','(
 }
 is_deeply(notifiers(Off=>'alarm0,|S:a%7Cb||off'),{'0.off'=>'(S:a|b)'},'%7C of a canceling sensor is still a pipe');
 
+# actions and message without attribute, as after clearing the fields (#8)
+for my $case ([undef,'m'],['text','m text'],['0','m 0']) {
+    my ($msg,$short)=@$case;
+    setup('armed');
+    $attr{S}={alarmDevice=>'Sensor',alarmSettings=>'alarm0,|S:on|m|on'};
+    $attr{AlarmTest}{level0msg}=$msg if defined $msg;
+    Alarm_Exec('AlarmTest',0,'S','on','on');
+    is($defs{AlarmTest}{READINGS}{short}{VAL},$short,'message '.($msg // 'unset')." -> '$short'");
+}
+for my $delay ('0:00','0:30') {
+    setup('disarmed');
+    $attr{AlarmTest}{armdelay}=$delay;
+    Alarm_Arm('AlarmTest',0,'S','on','arm');
+    is_deeply([grep {$_ ne '' && !/^sleep /} @cmds],[],"armdelay $delay: no command without armwait and armact");
+}
+
 done_testing();

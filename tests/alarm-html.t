@@ -69,4 +69,10 @@ ok(!(grep {/Settings incomplete/} @log),'escaped pipes do not make settings inco
 is_deeply([Alarm_getsettings($defs{$al},'NoUnset','Actor')],['alarm0,','set X a|b','','0:00'],'actor commands are unescaped');
 $attr{NoUnset}{alarmSettings}='alarm0,|set X a%7Cb \\$SHORT|0:05';
 is_deeply([Alarm_getsettings($defs{$al},'NoUnset','Actor')],['alarm0,','set X a|b $SHORT','','0:05'],'legacy %7C and missing unset command');
+
+delete $attr{$al}{$_} for keys %field;
+$html=Alarm_Html($al);
+for my $name (qw(armwait armact disarmact cancelact level3msg)) {
+    like($html,qr/ id="$field{$name}"[^>]*? value=""\/>/,"$name without attribute is shown empty");
+}
 done_testing();

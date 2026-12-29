@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SPECIAL = `{"a" ne 'b' && 1+1 ? "50%25 #ü" : a\\|b;$x=1}`;
 
-function page() {
+function page(value = SPECIAL) {
     const sent = [], messages = [], timers = new Map();
     const input = value => ({ children: [{ value }] });
     const row = (name, last) => ({
@@ -20,7 +20,7 @@ function page() {
         XMLHttpRequest: function () { this.open = this.send = () => {}; this.getResponseHeader = () => 'token'; },
         document: {
             location: { href: '', pathname: '/fhem', protocol: 'http:', host: 'fhem' },
-            getElementById: () => ({ value: SPECIAL }),
+            getElementById: () => ({ value }),
             getElementsByName: name => [name == 'sensor' ? row('Sensor', select) : row('Actor', input('0:05'))]
         },
         $: () => ({ on: () => {} }),
@@ -47,6 +47,18 @@ test('all values arrive unchanged', () => {
         `attr Actor alarmSettings alarm0,|${SPECIAL}|${SPECIAL}|0:05`
     ]);
 });
+
+for (const empty of ['', ' ']) {
+    test(`empty fields ("${empty}") save the default or delete the attribute`, () => {
+        const { sent, command } = page(empty);
+        assert.deepStrictEqual(sent.slice(0, 10).map(r => command(r.url)), [
+            'attr Alarm armdelay 0:00',
+            ...['armwait', 'armact', 'disarmact', 'cancelact'].map(n => `deleteattr Alarm ${n}`),
+            'attr Alarm level0cond 1', 'attr Alarm level0start 0:00', 'attr Alarm level0end 23:59',
+            'attr Alarm level0autocan 0:00', 'deleteattr Alarm level0msg'
+        ]);
+    });
+}
 
 test('notifiers are created once, after all answers in any order', () => {
     const { sent, messages, timers, creates } = page();

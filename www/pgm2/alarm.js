@@ -256,22 +256,31 @@ function alarm_set(name) {
     }
     timer = setTimeout(notSaved, 10000);
 
+    // FHEM rejects an attribute without a value: an empty field saves its default, or deletes the attribute
+    function saveField(attr, id, preset) {
+        var val = document.getElementById(id).value;
+        if (!val.trim()) {
+            val = preset;
+        }
+        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=' + (val ? 'attr' : 'deleteattr') + '%20' + name + '%20' + attr + (val ? '%20' + encodeURIComponent(val) : ''));
+    }
+
     // saving arm data
-    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20armdelay%20' + encodeURIComponent(document.getElementById('armdelay').value));
-    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20armwait%20' + encodeURIComponent(document.getElementById('armwait').value));
-    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20 ' + name + '%20armact%20' + encodeURIComponent(document.getElementById('armaction').value));
-    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20disarmact%20' + encodeURIComponent(document.getElementById('disarmaction').value));
-    save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20cancelact%20' + encodeURIComponent(document.getElementById('cancelaction').value));
+    saveField('armdelay', 'armdelay', '0:00');
+    saveField('armwait', 'armwait');
+    saveField('armact', 'armaction');
+    saveField('disarmact', 'disarmaction');
+    saveField('cancelact', 'cancelaction');
     
     // saving start and end times
     for (var i = 0;
     i < alarmno;
     i++) {
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'cond%20' + encodeURIComponent(document.getElementById('l' + i + 'c').value));
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'start%20' + encodeURIComponent(document.getElementById('l' + i + 's').value));
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'end%20' + encodeURIComponent(document.getElementById('l' + i + 'e').value));
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'autocan%20' + encodeURIComponent(document.getElementById('l' + i + 'o').value));
-        save(url + '?XHR=1&fwcsrf=' + csrfToken + '&cmd.' + name + '=attr%20' + name + '%20level' + i + 'msg%20' + encodeURIComponent(document.getElementById('l' + i + 'm').value));
+        saveField('level' + i + 'cond', 'l' + i + 'c', '1');
+        saveField('level' + i + 'start', 'l' + i + 's', '0:00');
+        saveField('level' + i + 'end', 'l' + i + 'e', '23:59');
+        saveField('level' + i + 'autocan', 'l' + i + 'o', '0:00');
+        saveField('level' + i + 'msg', 'l' + i + 'm');
         if (document.getElementById('l' + i + 'x').checked == true) {
             val = "armed";
         } else {
